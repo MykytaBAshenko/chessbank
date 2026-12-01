@@ -1,0 +1,45 @@
+---
+- name: Deploy ChessBank Local Multi-Container Stack
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    project_root: "{{ playbook_dir }}/../.."
+  tasks:
+    - name: Verify Docker Compose is available
+      ansible.builtin.command: docker compose version
+      changed_when: false
+
+    - name: Build and start all ChessBank containers
+      ansible.builtin.command: docker compose up -d --build
+      args:
+        chdir: "{{ project_root }}"
+      register: compose_up
+      changed_when: true
+
+    - name: Wait for API Gateway health endpoint
+      ansible.builtin.uri:
+        url: http://localhost:8080/health
+        status_code: 200
+      register: gateway_health
+      retries: 30
+      delay: 5
+      until: gateway_health.status == 200
+
+    - name: Wait for Bank App frontend
+      ansible.builtin.uri:
+        url: http://localhost:4200
+        status_code: 200
+      register: bank_health
+      retries: 15
+      delay: 3
+      until: bank_health.status == 200
+
+    - name: Wait for Admin App frontend
+      ansible.builtin.uri:
+        url: http://localhost:4201
+        status_code: 200
+      register: admin_health
+      retries: 15
+      delay: 3
+      until: admin_health.status == 200

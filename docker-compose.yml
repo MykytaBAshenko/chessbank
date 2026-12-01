@@ -1,0 +1,378 @@
+networks:
+  chessbank-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  kafka-data:
+  azurite-data:
+
+x-common-env: &common-env
+  ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+  SEED_ENVIRONMENT: ${SEED_ENVIRONMENT:-local}
+  Kafka__BootstrapServers: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+  Auth__Provider: ${AUTH_PROVIDER:-LocalJwt}
+  Auth__Issuer: ${JWT_ISSUER:-https://chessbank.local}
+  Auth__Audience: ${JWT_AUDIENCE:-chessbank-api}
+  Auth__SigningKey: ${JWT_SIGNING_KEY:-ChessBankLocalDevSuperSecretSigningKey_ChangeInProd_2026!}
+  Auth__Authority: ${OKTA_AUTHORITY:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chessbank-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chessbank}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chessbank_local_dev_pw}
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/01-init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chessbank -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - chessbank-net
+
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: chessbank-kafka
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092,CONTROLLER://kafka:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+    networks:
+      - chessbank-net
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: chessbank-kafka-ui
+    environment:
+      KAFKA_CLUSTERS_0_NAME: chessbank-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      - "8085:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - chessbank-net
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    container_name: chessbank-azurite
+    command: "azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --location /data --loose"
+    ports:
+      - "10000:10000"
+      - "10001:10001"
+      - "10002:10002"
+    volumes:
+      - azurite-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"const net=require('net');const s=net.connect(10000,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - chessbank-net
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: chessbank-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - chessbank-net
+
+  user-management-service:
+    build:
+      context: .
+      dockerfile: services/UserManagementService/Dockerfile
+    container_name: chessbank-user-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__UsersDb: "Host=postgres;Port=5432;Database=chessbank_users;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+    ports:
+      - "5001:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/NotificationService/Dockerfile
+    container_name: chessbank-notification-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__NotificationsDb: "Host=postgres;Port=5432;Database=chessbank_notifications;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      Smtp__Host: ${SMTP_HOST:-mailpit}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__From: ${SMTP_FROM:-noreply@chessbank.local}
+    ports:
+      - "5003:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  verification-service:
+    build:
+      context: .
+      dockerfile: services/VerificationService/Dockerfile
+    container_name: chessbank-verification-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__UsersDb: "Host=postgres;Port=5432;Database=chessbank_users;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      AzureStorage__ConnectionString: "${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}"
+      AzureStorage__ContainerName: ${AZURE_STORAGE_CONTAINER:-identity-documents}
+      AzureAiVision__Endpoint: ${AZURE_AI_VISION_ENDPOINT:-}
+      AzureAiVision__Key: ${AZURE_AI_VISION_KEY:-}
+    ports:
+      - "5004:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      azurite:
+        condition: service_healthy
+      user-management-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  balance-service:
+    build:
+      context: .
+      dockerfile: services/BalanceService/Dockerfile
+    container_name: chessbank-balance-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__BalancesDb: "Host=postgres;Port=5432;Database=chessbank_balances;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      ConnectionStrings__TransactionsDb: "Host=postgres;Port=5432;Database=chessbank_transactions;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      ConnectionStrings__CheatcodesDb: "Host=postgres;Port=5432;Database=chessbank_cheatcodes;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+    ports:
+      - "5005:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  chat-service:
+    build:
+      context: .
+      dockerfile: services/ChatService/Dockerfile
+    container_name: chessbank-chat-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__SocialDb: "Host=postgres;Port=5432;Database=chessbank_social;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+    ports:
+      - "5006:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  chess-room-service:
+    build:
+      context: .
+      dockerfile: services/ChessRoomService/Dockerfile
+    container_name: chessbank-chess-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__SocialDb: "Host=postgres;Port=5432;Database=chessbank_social;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      Services__BalanceUrl: "http://balance-service:8080"
+    ports:
+      - "5007:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      balance-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  friendship-service:
+    build:
+      context: .
+      dockerfile: services/FriendshipService/Dockerfile
+    container_name: chessbank-friendship-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__SocialDb: "Host=postgres;Port=5432;Database=chessbank_social;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+    ports:
+      - "5008:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  admin-management-service:
+    build:
+      context: .
+      dockerfile: services/AdminManagementService/Dockerfile
+    container_name: chessbank-admin-service
+    environment:
+      <<: *common-env
+      ConnectionStrings__UsersDb: "Host=postgres;Port=5432;Database=chessbank_users;Username=${POSTGRES_USER:-chessbank};Password=${POSTGRES_PASSWORD:-chessbank_local_dev_pw}"
+      Services__UserUrl: "http://user-management-service:8080"
+      Services__BalanceUrl: "http://balance-service:8080"
+      Services__VerificationUrl: "http://verification-service:8080"
+      Services__NotificationUrl: "http://notification-service:8080"
+      Services__ChatUrl: "http://chat-service:8080"
+      Services__ChessUrl: "http://chess-room-service:8080"
+      Services__FriendshipUrl: "http://friendship-service:8080"
+    ports:
+      - "5002:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      user-management-service:
+        condition: service_healthy
+      balance-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: chessbank-gateway
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      user-management-service:
+        condition: service_healthy
+      admin-management-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      verification-service:
+        condition: service_healthy
+      balance-service:
+        condition: service_healthy
+      chat-service:
+        condition: service_healthy
+      chess-room-service:
+        condition: service_healthy
+      friendship-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - chessbank-net
+
+  bank-app:
+    build:
+      context: ./frontend/bank-app
+      dockerfile: Dockerfile
+    container_name: chessbank-bank-app
+    ports:
+      - "4200:80"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      - chessbank-net
+
+  admin-app:
+    build:
+      context: ./frontend/admin-app
+      dockerfile: Dockerfile
+    container_name: chessbank-admin-app
+    ports:
+      - "4201:80"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      - chessbank-net
