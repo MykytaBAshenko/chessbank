@@ -15,8 +15,15 @@ export class AdminAuthService {
   readonly token = signal<string | null>(localStorage.getItem(this.tokenKey));
   readonly user = signal<any | null>(this.readUser());
   readonly isAdmin = computed(() => !!this.token() && this.user()?.role === 'Admin');
+  readonly balanceHubConnected = signal(false);
   readonly auditEvent$ = new Subject<any>();
+  readonly balanceActivity$ = new Subject<any>();
+  readonly treasuryUpdated$ = new Subject<any>();
+  readonly fxRateUpdated$ = new Subject<any>();
+  readonly balanceReconnected$ = new Subject<void>();
   private hub?: signalR.HubConnection;
+  private balanceHub?: signalR.HubConnection;
+  private balanceRetryTimer?: ReturnType<typeof setTimeout>;
 
   private readUser() {
     const raw = localStorage.getItem(this.userKey);
@@ -38,18 +45,60 @@ export class AdminAuthService {
   }
 
   startHub() {
-    if (this.hub || !this.token()) return;
-    this.hub = new signalR.HubConnectionBuilder()
-      .withUrl('/hubs/admin', { accessTokenFactory: () => this.token() ?? '' })
-      .withAutomaticReconnect()
-      .build();
-    this.hub.on('AuditEvent', evt => this.auditEvent$.next(evt));
-    this.hub.start().catch(() => {});
+    if (!this.token()) return;
+
+    if (!this.hub) {
+      this.hub = new signalR.HubConnectionBuilder()
+        .withUrl('/hubs/admin', { accessTokenFactory: () => this.token() ?? '' })
+        .withAutomaticReconnect()
+        .configureLogging(signalR.LogLevel.Warning)
+        .build();
+      this.hub.on('AuditEvent', evt => this.auditEvent$.next(evt));
+      this.hub.start().catch(() => {});
+    }
+
+    if (!this.balanceHub) {
+      this.balanceHub = new signalR.HubConnectionBuilder()
+        .withUrl('/hubs/balance', { accessTokenFactory: () => this.token() ?? '' })
+        .withAutomaticReconnect()
+        .configureLogging(signalR.LogLevel.Warning)
+        .build();
+      this.balanceHub.on('AdminBalancesUpdated', evt => this.balanceActivity$.next(evt));
+      this.balanceHub.on('TreasuryUpdated', evt => this.treasuryUpdated$.next(evt));
+      this.balanceHub.on('FxRateUpdated', fx => this.fxRateUpdated$.next(fx));
+      this.balanceHub.onreconnecting(() => this.balanceHubConnected.set(false));
+      this.balanceHub.onreconnected(() => {
+        this.balanceHubConnected.set(true);
+        this.balanceReconnected$.next();
+      });
+      this.balanceHub.onclose(() => this.balanceHubConnected.set(false));
+      this.startBalanceWithRetry(this.balanceHub);
+    }
+  }
+
+  private startBalanceWithRetry(connection: signalR.HubConnection) {
+    if (!this.isAdmin()) return;
+    connection.start()
+      .then(() => {
+        if (this.isAdmin()) this.balanceHubConnected.set(true);
+      })
+      .catch(() => {
+        this.balanceHubConnected.set(false);
+        if (this.isAdmin()) {
+          clearTimeout(this.balanceRetryTimer);
+          this.balanceRetryTimer = setTimeout(() => this.startBalanceWithRetry(connection), 3000);
+        }
+      });
   }
 
   logout() {
+    clearTimeout(this.balanceRetryTimer);
+    this.balanceRetryTimer = undefined;
+    this.balanceHubConnected.set(false);
     this.hub?.stop().catch(() => {});
+    this.balanceHub?.stop().catch(() => {});
     this.hub = undefined;
+    this.balanceHub = undefined;
     localStorage.removeItem(this.tokenKey);
     localStorage.removeItem(this.userKey);
     this.token.set(null);

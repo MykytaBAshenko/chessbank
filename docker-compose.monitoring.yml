@@ -1,0 +1,100 @@
+volumes:
+  prometheus-data:
+  trivy-scanner-cache:
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: chessbank-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - alertmanager
+      - blackbox-exporter
+      - postgres-exporter
+      - security-monitor
+    networks:
+      - chessbank-net
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: chessbank-alertmanager
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    depends_on:
+      - mailpit
+    networks:
+      - chessbank-net
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: chessbank-blackbox
+    command:
+      - "--config.file=/etc/blackbox_exporter/config.yml"
+    ports:
+      - "9115:9115"
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - chessbank-net
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: chessbank-postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-chessbank}:${POSTGRES_PASSWORD:-chessbank_local_dev_pw}@postgres:5432/postgres?sslmode=disable"
+    ports:
+      - "9187:9187"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - chessbank-net
+
+  security-monitor:
+    build:
+      context: ./monitoring/security-monitor
+      dockerfile: Dockerfile
+    container_name: chessbank-security-monitor
+    environment:
+      SCAN_WORKSPACE: /workspace
+      SCAN_INTERVAL_SECONDS: "900"
+      SONARQUBE_URL: http://sonarqube:9000
+      SONARQUBE_PROJECT_KEY: chessbank-platform
+    ports:
+      - "9105:9105"
+    volumes:
+      - ./:/workspace:ro
+      - trivy-scanner-cache:/home/scanner/.cache
+    networks:
+      - chessbank-net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: chessbank-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - chessbank-net

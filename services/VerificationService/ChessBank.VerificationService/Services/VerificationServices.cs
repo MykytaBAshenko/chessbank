@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -200,6 +201,179 @@ public sealed class AzureAiVisionAnalyzer : IDocumentVerificationAnalyzer
             return await _fallback.AnalyzeAsync(documentBytes, selfieBytes, firstName, lastName, dateOfBirth, ct);
         }
     }
+}
+
+public sealed class AwsAiVerificationAnalyzer : IDocumentVerificationAnalyzer
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly IConfiguration _configuration;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILogger<AwsAiVerificationAnalyzer> _logger;
+    private readonly IDocumentVerificationAnalyzer _fallback;
+
+    public AwsAiVerificationAnalyzer(
+        IConfiguration configuration,
+        IHttpClientFactory httpClientFactory,
+        ILogger<AwsAiVerificationAnalyzer> logger,
+        AzureAiVisionAnalyzer? fallback = null)
+    {
+        _configuration = configuration;
+        _httpClientFactory = httpClientFactory;
+        _logger = logger;
+        _fallback = fallback ?? (IDocumentVerificationAnalyzer)new LocalDocumentAnalyzer();
+    }
+
+    public async Task<DocumentAnalysisResult> AnalyzeAsync(
+        byte[] documentBytes,
+        byte[]? selfieBytes,
+        string firstName,
+        string lastName,
+        string dateOfBirth,
+        CancellationToken ct = default)
+    {
+        var endpoint = _configuration["AwsAiVerify:Endpoint"]?.Trim();
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return await _fallback.AnalyzeAsync(documentBytes, selfieBytes, firstName, lastName, dateOfBirth, ct);
+        }
+
+        var apiKey = _configuration["AwsAiVerify:ApiKey"]?.Trim() ?? string.Empty;
+        var pollIntervalMs = int.TryParse(_configuration["AwsAiVerify:PollIntervalMs"], out var ms) && ms >= 20
+            ? ms
+            : 1500;
+        var timeoutSeconds = int.TryParse(_configuration["AwsAiVerify:TimeoutSeconds"], out var ts) && ts > 0
+            ? ts
+            : 90;
+        var environment = _configuration["SEED_ENVIRONMENT"]
+            ?? _configuration["ASPNETCORE_ENVIRONMENT"]
+            ?? "unknown";
+
+        var baseUrl = endpoint.TrimEnd('/');
+        var client = _httpClientFactory.CreateClient("AwsAiVerify");
+
+        try
+        {
+            var payload = new
+            {
+                firstName,
+                lastName,
+                dateOfBirth,
+                environment,
+                documentContentType = DetectMimeType(documentBytes),
+                documentBase64 = Convert.ToBase64String(documentBytes),
+                selfieContentType = selfieBytes is { Length: > 0 } ? DetectMimeType(selfieBytes) : null,
+                selfieBase64 = selfieBytes is { Length: > 0 } ? Convert.ToBase64String(selfieBytes) : null
+            };
+
+            using var enqueueReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/verify");
+            if (!string.IsNullOrEmpty(apiKey))
+                enqueueReq.Headers.Add("X-Api-Key", apiKey);
+            enqueueReq.Content = JsonContent.Create(payload, options: JsonOptions);
+
+            using var enqueueResp = await client.SendAsync(enqueueReq, ct);
+            var enqueueBody = await enqueueResp.Content.ReadAsStringAsync(ct);
+            if (!enqueueResp.IsSuccessStatusCode)
+            {
+                _logger.LogError("AWS AI Verify enqueue failed ({StatusCode}): {Body}", (int)enqueueResp.StatusCode, enqueueBody);
+                return new DocumentAnalysisResult(
+                    false,
+                    "Rejected",
+                    0.0,
+                    $"AWS AI verification service rejected request (HTTP {(int)enqueueResp.StatusCode}).",
+                    enqueueBody);
+            }
+
+            using var enqueueDoc = JsonDocument.Parse(enqueueBody);
+            var jobId = enqueueDoc.RootElement.TryGetProperty("jobId", out var jIdEl) ? jIdEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(jobId))
+            {
+                return new DocumentAnalysisResult(
+                    false,
+                    "Rejected",
+                    0.0,
+                    "AWS AI verification service returned no jobId.",
+                    enqueueBody);
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+            while (!timeoutCts.IsCancellationRequested)
+            {
+                using var pollReq = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/v1/jobs/{Uri.EscapeDataString(jobId)}");
+                if (!string.IsNullOrEmpty(apiKey))
+                    pollReq.Headers.Add("X-Api-Key", apiKey);
+
+                using var pollResp = await client.SendAsync(pollReq, timeoutCts.Token);
+                var pollBody = await pollResp.Content.ReadAsStringAsync(timeoutCts.Token);
+                if (!pollResp.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("AWS AI Verify poll returned HTTP {StatusCode} for job {JobId}", (int)pollResp.StatusCode, jobId);
+                    await Task.Delay(pollIntervalMs, timeoutCts.Token);
+                    continue;
+                }
+
+                using var pollDoc = JsonDocument.Parse(pollBody);
+                var root = pollDoc.RootElement;
+                var status = root.TryGetProperty("status", out var stEl) ? stEl.GetString() ?? string.Empty : string.Empty;
+
+                if (string.Equals(status, "Verified", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(status, "Rejected", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(status, "Failed", StringComparison.OrdinalIgnoreCase))
+                {
+                    var approved = root.TryGetProperty("approved", out var apEl) && apEl.ValueKind == JsonValueKind.True;
+                    var confidence = root.TryGetProperty("confidenceScore", out var cfEl) && cfEl.TryGetDouble(out var d)
+                        ? d
+                        : (approved ? 0.90 : 0.20);
+                    var reason = root.TryGetProperty("reason", out var rsEl) ? rsEl.GetString() ?? status : status;
+                    return new DocumentAnalysisResult(
+                        approved,
+                        approved ? "Verified" : "Rejected",
+                        confidence,
+                        reason,
+                        pollBody);
+                }
+
+                await Task.Delay(pollIntervalMs, timeoutCts.Token);
+            }
+
+            return new DocumentAnalysisResult(
+                false,
+                "Rejected",
+                0.0,
+                $"Timed out waiting for AWS AI verification job {jobId}.",
+                JsonSerializer.Serialize(new { engine = "AwsRekognitionAndTextract", jobId, status = "Timeout" }));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new DocumentAnalysisResult(
+                false,
+                "Rejected",
+                0.0,
+                "Timed out waiting for AWS AI verification worker.",
+                JsonSerializer.Serialize(new { engine = "AwsRekognitionAndTextract", status = "Timeout" }));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "AWS AI verification call failed");
+            return new DocumentAnalysisResult(
+                false,
+                "Rejected",
+                0.0,
+                $"AWS AI verification error: {ex.Message}",
+                JsonSerializer.Serialize(new { engine = "AwsRekognitionAndTextract", error = ex.Message }));
+        }
+    }
+
+    private static string DetectMimeType(byte[] bytes) => LocalDocumentAnalyzer.DetectImageFormat(bytes) switch
+    {
+        "PNG" => "image/png",
+        "JPEG" => "image/jpeg",
+        "WEBP" => "image/webp",
+        "GIF" => "image/gif",
+        _ => "application/octet-stream"
+    };
 }
 
 public sealed class VerificationRequestedConsumer : KafkaConsumerBase<VerificationRequestedEvent>

@@ -1,0 +1,27 @@
+---
+- name: Wait for Gateway health endpoint on Azure
+  ansible.builtin.uri:
+    url: "https://{{ tf_outputs.gateway_fqdn.value }}/health"
+    status_code: 200
+  register: gw_health
+  retries: 25
+  delay: 10
+  until: gw_health.status == 200
+
+- name: Wait for Bank App on Azure App Service
+  ansible.builtin.uri:
+    url: "{{ tf_outputs.bank_app_url.value }}"
+    status_code: 200
+  register: bank_resp
+  retries: 20
+  delay: 10
+  until: bank_resp.status == 200
+
+- name: Wait for Admin App on Azure App Service
+  ansible.builtin.uri:
+    url: "{{ tf_outputs.admin_app_url.value }}"
+    status_code: 200
+  register: admin_resp
+  retries: 20
+  delay: 10
+  until: admin_resp.status == 200

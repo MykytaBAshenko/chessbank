@@ -20,19 +20,25 @@ public sealed class BalanceController : ControllerBase
     private readonly CheatcodesDbContext _cheatcodesDb;
     private readonly IKafkaProducer _kafka;
     private readonly BalanceProcessor _processor;
+    private readonly IExchangeRateService _fx;
+    private readonly IBalanceNotifier _notifier;
 
     public BalanceController(
         BalancesDbContext balancesDb,
         TransactionsDbContext transactionsDb,
         CheatcodesDbContext cheatcodesDb,
         IKafkaProducer kafka,
-        BalanceProcessor processor)
+        BalanceProcessor processor,
+        IExchangeRateService fx,
+        IBalanceNotifier notifier)
     {
         _balancesDb = balancesDb;
         _transactionsDb = transactionsDb;
         _cheatcodesDb = cheatcodesDb;
         _kafka = kafka;
         _processor = processor;
+        _fx = fx;
+        _notifier = notifier;
     }
 
     [HttpGet("me")]
@@ -75,21 +81,189 @@ public sealed class BalanceController : ControllerBase
         return Ok(list);
     }
 
+    [HttpGet("cards")]
+    public async Task<ActionResult<IEnumerable<CardEntity>>> GetMyCards(CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        var list = await _balancesDb.Cards.AsNoTracking()
+            .Where(c => c.UserId == userId)
+            .OrderBy(c => c.CreatedAtUtc)
+            .ToListAsync(ct);
+        return Ok(list);
+    }
+
+    [HttpPost("cards")]
+    public async Task<ActionResult<CardEntity>> CreateCard([FromBody] CreateCardRequest request, CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var card = await _processor.CreateCardAsync(userId, User.GetUsername(), request, ct);
+            return CreatedAtAction(nameof(GetMyCards), null, card);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpPatch("cards/{id:guid}/freeze")]
+    public async Task<ActionResult<CardEntity>> ToggleCardFreeze(
+        Guid id,
+        [FromBody] ToggleCardFreezeRequest request,
+        CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var card = await _processor.ToggleCardFreezeAsync(userId, id, request.IsFrozen, ct);
+            return Ok(card);
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+    }
+
+    [HttpPost("cards/{id:guid}/transfer")]
+    public async Task<ActionResult<CardTransferResult>> TransferWithCard(
+        Guid id,
+        [FromBody] CardTransferRequest request,
+        CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var result = await _processor.TransferWithCardAsync(userId, id, request, HttpContext.GetCorrelationId(), ct);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpDelete("cards/{id:guid}")]
+    public async Task<ActionResult<DeleteCardResult>> DeleteCard(Guid id, CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var result = await _processor.DeleteCardAsync(userId, id, HttpContext.GetCorrelationId(), ct);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+    }
+
+    [HttpPost("cards/{id:guid}/transfer-to-card")]
+    public async Task<ActionResult<CardToCardTransferResult>> TransferCardToCard(
+        Guid id,
+        [FromBody] CardToCardTransferRequest request,
+        CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var result = await _processor.TransferCardToCardAsync(userId, id, request, HttpContext.GetCorrelationId(), ct);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpGet("fx-rate")]
+    public async Task<ActionResult<FxRateDto>> GetFxRate(CancellationToken ct)
+    {
+        return Ok(await _fx.GetCurrentRateAsync(forceRefresh: false, ct));
+    }
+
+    [HttpPost("exchange")]
+    public async Task<ActionResult<ExchangeBalanceResult>> ExchangeOwnBalance(
+        [FromBody] ExchangeBalanceRequest request,
+        CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var result = await _processor.ExchangeOwnBalanceAsync(userId, request, HttpContext.GetCorrelationId(), ct);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpPost("deposit")]
+    public async Task<ActionResult<DepositBalanceResult>> DepositOwnBalance(
+        [FromBody] DepositBalanceRequest request,
+        CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        try
+        {
+            var result = await _processor.DepositOwnBalanceAsync(userId, request, HttpContext.GetCorrelationId(), ct);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     [HttpPost("transfer")]
     public async Task<ActionResult<QueuedResponse>> Transfer([FromBody] TransferRequest request, CancellationToken ct)
     {
         var userId = User.GetUserId();
         var currency = BalanceProcessor.NormalizeCurrency(request.Currency);
+        var targetCurrency = string.IsNullOrWhiteSpace(request.TargetCurrency)
+            ? currency
+            : BalanceProcessor.NormalizeCurrency(request.TargetCurrency);
 
         if (request.ToUserId == Guid.Empty || request.ToUserId == userId)
             return BadRequest(new { error = "Select a valid recipient different from yourself." });
         if (request.Amount <= 0)
             return BadRequest(new { error = "Amount must be greater than zero." });
 
+        var requiredDebit = currency == targetCurrency
+            ? request.Amount
+            : request.Amount + BalanceProcessor.CalculateBankFee(request.Amount);
+
         var balance = await _balancesDb.Balances.AsNoTracking()
             .FirstOrDefaultAsync(b => b.UserId == userId && b.Currency == currency, ct);
-        if (balance is null || balance.Amount < request.Amount)
-            return BadRequest(new { error = $"Insufficient {currency} balance." });
+        if (balance is null || balance.Amount < requiredDebit)
+            return BadRequest(new { error = currency == targetCurrency
+                ? $"Insufficient {currency} balance."
+                : $"Insufficient {currency} balance (need {requiredDebit:F2} {currency} incl. FX fee)." });
 
         var requestId = Guid.NewGuid();
         var correlationId = HttpContext.GetCorrelationId();
@@ -106,7 +280,8 @@ public sealed class BalanceController : ControllerBase
                 currency,
                 request.Amount,
                 null,
-                request.Description ?? "Peer transfer")
+                request.Description ?? "Peer transfer",
+                targetCurrency)
         };
 
         await _kafka.PublishAsync(KafkaTopics.BalanceTransactionRequested, userId.ToString(), envelope, ct);
@@ -185,6 +360,8 @@ public sealed class BalanceController : ControllerBase
         };
         _balancesDb.MoneyRequests.Add(entity);
         await _balancesDb.SaveChangesAsync(ct);
+        await _notifier.NotifyMoneyRequestUpdatedAsync(
+            new MoneyRequestUpdatedEvent(entity.Id, entity.RequesterUserId, entity.PayerUserId, entity.Currency, entity.Amount, entity.Status), ct);
 
         await _kafka.PublishAsync(KafkaTopics.NotificationDispatch, dto.PayerUserId.ToString(),
             new KafkaEventEnvelope<NotificationDispatchEvent>
@@ -218,6 +395,8 @@ public sealed class BalanceController : ControllerBase
         mr.Status = "Accepted";
         mr.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await _balancesDb.SaveChangesAsync(ct);
+        await _notifier.NotifyMoneyRequestUpdatedAsync(
+            new MoneyRequestUpdatedEvent(mr.Id, mr.RequesterUserId, mr.PayerUserId, mr.Currency, mr.Amount, mr.Status), ct);
 
         var requestId = Guid.NewGuid();
         var correlationId = HttpContext.GetCorrelationId();
@@ -246,6 +425,8 @@ public sealed class BalanceController : ControllerBase
         mr.Status = "Declined";
         mr.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await _balancesDb.SaveChangesAsync(ct);
+        await _notifier.NotifyMoneyRequestUpdatedAsync(
+            new MoneyRequestUpdatedEvent(mr.Id, mr.RequesterUserId, mr.PayerUserId, mr.Currency, mr.Amount, mr.Status), ct);
         return Ok(mr);
     }
 
@@ -280,8 +461,51 @@ public sealed class BalanceController : ControllerBase
         var walletCount = await _balancesDb.Balances.CountAsync(ct);
         var txCount = await _transactionsDb.Transactions.CountAsync(ct);
         var activeCheatcodes = await _cheatcodesDb.Cheatcodes.CountAsync(c => c.IsActive, ct);
+        var treasury = await _processor.GetTreasurySummaryAsync(ct);
+        var fx = await _fx.GetCurrentRateAsync(false, ct);
 
-        return Ok(new BalanceSummaryDto(totalUsd, totalEur, walletCount, txCount, activeCheatcodes));
+        return Ok(new BalanceSummaryDto(
+            totalUsd,
+            totalEur,
+            walletCount,
+            txCount,
+            activeCheatcodes,
+            treasury.UsdCommissionBalance,
+            treasury.EurCommissionBalance,
+            fx.EffectiveEurToUsd,
+            fx.Mode));
+    }
+
+    [HttpGet("admin/treasury")]
+    [Authorize(Roles = ChessBankRoles.Admin)]
+    public async Task<ActionResult<BankTreasurySummaryDto>> GetAdminTreasury(CancellationToken ct)
+    {
+        return Ok(await _processor.GetTreasurySummaryAsync(ct));
+    }
+
+    [HttpPost("admin/fx-rate/refresh")]
+    [Authorize(Roles = ChessBankRoles.Admin)]
+    public async Task<ActionResult<FxRateDto>> RefreshAdminFxRate(CancellationToken ct)
+    {
+        var fx = await _fx.GetCurrentRateAsync(forceRefresh: true, ct);
+        await _notifier.NotifyFxRateUpdatedAsync(fx, ct);
+        return Ok(fx);
+    }
+
+    [HttpPut("admin/fx-rate")]
+    [Authorize(Roles = ChessBankRoles.Admin)]
+    public async Task<ActionResult<FxRateDto>> UpdateAdminFxRate([FromBody] UpdateFxRateRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var fx = await _fx.UpdateAdminRateAsync(request, User.GetUsername(), ct);
+            await _notifier.NotifyFxRateUpdatedAsync(fx, ct);
+            return Ok(fx);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpGet("admin/transactions")]

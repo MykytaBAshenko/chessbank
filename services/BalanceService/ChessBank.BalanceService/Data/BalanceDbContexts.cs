@@ -10,6 +10,9 @@ public sealed class BalancesDbContext : DbContext, IOutboxDbContext
 
     public DbSet<BalanceEntity> Balances => Set<BalanceEntity>();
     public DbSet<MoneyRequestEntity> MoneyRequests => Set<MoneyRequestEntity>();
+    public DbSet<CardEntity> Cards => Set<CardEntity>();
+    public DbSet<FxRateSettingEntity> FxRateSettings => Set<FxRateSettingEntity>();
+    public DbSet<BankTreasuryEntity> BankTreasuries => Set<BankTreasuryEntity>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
 
@@ -28,6 +31,30 @@ public sealed class BalancesDbContext : DbContext, IOutboxDbContext
             e.ToTable("money_requests");
             e.HasKey(x => x.Id);
             e.Property(x => x.Amount).HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<CardEntity>(e =>
+        {
+            e.ToTable("cards");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.CardNumber).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.Property(x => x.Balance).HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<FxRateSettingEntity>(e =>
+        {
+            e.ToTable("fx_rate_settings");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.LiveEurToUsd).HasPrecision(18, 6);
+            e.Property(x => x.ManualEurToUsd).HasPrecision(18, 6);
+        });
+
+        modelBuilder.Entity<BankTreasuryEntity>(e =>
+        {
+            e.ToTable("bank_treasury");
+            e.HasKey(x => x.Currency);
+            e.Property(x => x.Balance).HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<OutboxMessage>(e =>
@@ -84,6 +111,44 @@ public sealed class BalancesDbContext : DbContext, IOutboxDbContext
             "EventId" uuid PRIMARY KEY,
             "ConsumerGroup" text NOT NULL,
             "ProcessedAtUtc" timestamptz NOT NULL DEFAULT now()
+        );
+
+        CREATE TABLE IF NOT EXISTS cards (
+            "Id" uuid PRIMARY KEY,
+            "UserId" uuid NOT NULL,
+            "Label" varchar(64) NOT NULL DEFAULT 'Virtual Card',
+            "Network" varchar(16) NOT NULL DEFAULT 'Visa',
+            "Currency" varchar(10) NOT NULL DEFAULT 'USD',
+            "CardNumber" varchar(16) NOT NULL UNIQUE,
+            "ExpiryMonth" integer NOT NULL,
+            "ExpiryYear" integer NOT NULL,
+            "Cvv" varchar(4) NOT NULL,
+            "CardholderName" varchar(120) NOT NULL DEFAULT '',
+            "Balance" numeric(18,2) NOT NULL DEFAULT 0 CHECK ("Balance" >= 0),
+            "IsFrozen" boolean NOT NULL DEFAULT false,
+            "DesignTheme" varchar(24) NOT NULL DEFAULT 'obsidian',
+            "CreatedAtUtc" timestamptz NOT NULL DEFAULT now(),
+            "UpdatedAtUtc" timestamptz NOT NULL DEFAULT now()
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_cards_user ON cards ("UserId");
+
+        CREATE TABLE IF NOT EXISTS fx_rate_settings (
+            "Id" integer PRIMARY KEY,
+            "Mode" varchar(16) NOT NULL DEFAULT 'Live',
+            "LiveEurToUsd" numeric(18,6) NOT NULL DEFAULT 1.085000,
+            "ManualEurToUsd" numeric(18,6) NOT NULL DEFAULT 1.085000,
+            "LiveSource" varchar(64) NOT NULL DEFAULT 'Default',
+            "LastFetchedAtUtc" timestamptz NULL,
+            "UpdatedBy" varchar(120) NULL,
+            "UpdatedAtUtc" timestamptz NOT NULL DEFAULT now()
+        );
+
+        CREATE TABLE IF NOT EXISTS bank_treasury (
+            "Currency" varchar(10) PRIMARY KEY,
+            "Balance" numeric(18,2) NOT NULL DEFAULT 0 CHECK ("Balance" >= 0),
+            "TotalFeeTransactions" integer NOT NULL DEFAULT 0,
+            "UpdatedAtUtc" timestamptz NOT NULL DEFAULT now()
         );
         """;
 }

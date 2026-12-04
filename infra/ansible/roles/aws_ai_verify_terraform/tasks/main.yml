@@ -1,0 +1,96 @@
+---
+- name: Check AWS CLI authentication
+  ansible.builtin.command: aws sts get-caller-identity --output json
+  register: aws_identity
+  failed_when: false
+  changed_when: false
+
+- name: Fail with clear login hint when AWS credentials are missing or expired
+  ansible.builtin.fail:
+    msg: >-
+      AWS credentials are missing or expired. Authenticate first via 'aws login'
+      (or 'aws sso login' / export AWS_ACCESS_KEY_ID & AWS_SECRET_ACCESS_KEY),
+      then re-run this playbook. Details: {{ aws_identity.stderr | default('') }}
+  when: aws_identity.rc != 0
+
+- name: Export active AWS CLI credentials for Terraform
+  ansible.builtin.command: aws configure export-credentials --format process
+  register: aws_creds_raw
+  changed_when: false
+  no_log: true
+
+- name: Build Terraform AWS credential environment
+  ansible.builtin.set_fact:
+    aws_tf_env: >-
+      {{
+        {'AWS_ACCESS_KEY_ID': (aws_creds_raw.stdout | from_json).AccessKeyId,
+         'AWS_SECRET_ACCESS_KEY': (aws_creds_raw.stdout | from_json).SecretAccessKey}
+        | combine(
+            {'AWS_SESSION_TOKEN': (aws_creds_raw.stdout | from_json).SessionToken}
+            if ((aws_creds_raw.stdout | from_json).SessionToken | default('') | length > 0)
+            else {}
+          )
+      }}
+  no_log: true
+
+- name: Initialize AWS AI Verify Terraform stack
+  ansible.builtin.command: terraform init -input=false
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  changed_when: false
+
+- name: Validate AWS AI Verify Terraform configuration
+  ansible.builtin.command: terraform validate
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  changed_when: false
+
+- name: Plan AWS AI Verify Terraform stack
+  ansible.builtin.command: >
+    terraform plan -input=false -out=tfplan
+    -var="aws_region={{ aws_region }}"
+    -var="project_name={{ aws_project_name }}"
+    -var="environment={{ aws_env_name }}"
+    -var="min_face_confidence={{ min_face_confidence }}"
+    -var="require_face_match={{ require_face_match | string | lower }}"
+    -var="face_match_threshold={{ face_match_threshold }}"
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  environment: "{{ aws_tf_env }}"
+  when: tf_action != 'destroy'
+  changed_when: false
+
+- name: Apply AWS AI Verify Terraform stack
+  ansible.builtin.command: terraform apply -input=false -auto-approve tfplan
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  environment: "{{ aws_tf_env }}"
+  when: tf_action != 'destroy'
+  changed_when: true
+
+- name: Read AWS AI Verify Terraform outputs
+  ansible.builtin.command: terraform output -json
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  register: aws_tf_out_raw
+  when: tf_action != 'destroy'
+  changed_when: false
+  no_log: true
+
+- name: Parse AWS AI Verify Terraform outputs
+  ansible.builtin.set_fact:
+    aws_ai_outputs: "{{ aws_tf_out_raw.stdout | from_json }}"
+  when: tf_action != 'destroy'
+  no_log: true
+
+- name: Destroy AWS AI Verify Terraform stack
+  ansible.builtin.command: >
+    terraform destroy -input=false -auto-approve
+    -var="aws_region={{ aws_region }}"
+    -var="project_name={{ aws_project_name }}"
+    -var="environment={{ aws_env_name }}"
+  args:
+    chdir: "{{ aws_tf_dir }}"
+  environment: "{{ aws_tf_env }}"
+  when: tf_action == 'destroy'
+  changed_when: true

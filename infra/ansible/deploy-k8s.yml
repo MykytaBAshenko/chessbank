@@ -1,0 +1,92 @@
+---
+- name: Deploy or manage ChessBank Kubernetes environments
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - "group_vars/{{ env | default('k8s_local') }}.yml"
+
+  tasks:
+    - name: Verify Docker Desktop Kubernetes context and ensure metrics-server
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker --context {{ docker_context }} info >/dev/null
+        kubectl config use-context {{ k8s_context }}
+        if ! kubectl --context {{ k8s_context }} get deployment metrics-server -n kube-system >/dev/null 2>&1; then
+          kubectl --context {{ k8s_context }} apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          kubectl --context {{ k8s_context }} patch deployment metrics-server -n kube-system --type=json -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+        fi
+      args:
+        executable: /bin/bash
+      when: env_name == 'k8s_local' and (k8s_action | default('deploy')) == 'deploy'
+
+    - name: Build or reuse and load local Kubernetes images into Docker Desktop
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ "${REBUILD:-0}" = "1" ] || ! docker --context {{ docker_context }} image inspect {{ item.repo }}:latest >/dev/null 2>&1; then
+          if [ "${REBUILD:-0}" != "1" ] && docker --context {{ docker_context }} image inspect chessbank-{{ item.name }}:latest >/dev/null 2>&1; then
+            docker --context {{ docker_context }} tag chessbank-{{ item.name }}:latest {{ item.repo }}:latest
+          else
+            docker --context {{ docker_context }} build -t {{ item.repo }}:latest -f {{ playbook_dir }}/../../{{ item.dockerfile }} {{ playbook_dir }}/../../{{ item.context }}
+          fi
+        fi
+        if docker --context {{ docker_context }} ps --format '{{ '{{.Names}}' }}' | grep -qx desktop-control-plane; then
+          if [ "${REBUILD:-0}" = "1" ] || ! docker --context {{ docker_context }} exec desktop-control-plane ctr -n k8s.io images ls -q | grep -q "{{ item.repo }}:latest"; then
+            docker --context {{ docker_context }} save {{ item.repo }}:latest | docker --context {{ docker_context }} exec -i desktop-control-plane ctr -n k8s.io images import -
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      loop: "{{ chessbank_images }}"
+      when: env_name == 'k8s_local' and (k8s_action | default('deploy')) == 'deploy'
+
+    - name: Ensure local Kubernetes namespace and secret exist
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl --context {{ k8s_context }} create namespace {{ k8s_namespace }} --dry-run=client -o yaml | kubectl --context {{ k8s_context }} apply -f -
+        LOCAL_PG_PW="${LOCAL_K8S_PG_PW:-$(openssl rand -hex 16)}"
+        LOCAL_JWT="${LOCAL_K8S_JWT:-$(openssl rand -hex 32)}"
+        LOCAL_AZ_KEY="${LOCAL_K8S_AZURITE_KEY:-$(openssl rand -base64 32)}"
+        PG_BASE="Host=postgres;Port=5432;Username=postgres;Password=${LOCAL_PG_PW}"
+        AZURITE_CONN="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=${LOCAL_AZ_KEY};BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+        kubectl --context {{ k8s_context }} create secret generic chessbank-secrets \
+          --namespace {{ k8s_namespace }} \
+          --from-literal="LocalPostgresPassword=${LOCAL_PG_PW}" \
+          --from-literal="AZURITE_ACCOUNTS=devstoreaccount1:${LOCAL_AZ_KEY}" \
+          --from-literal="ConnectionStrings__UsersDb=${PG_BASE};Database=chessbank_users" \
+          --from-literal="ConnectionStrings__NotificationsDb=${PG_BASE};Database=chessbank_notifications" \
+          --from-literal="ConnectionStrings__BalancesDb=${PG_BASE};Database=chessbank_balances" \
+          --from-literal="ConnectionStrings__TransactionsDb=${PG_BASE};Database=chessbank_transactions" \
+          --from-literal="ConnectionStrings__CheatcodesDb=${PG_BASE};Database=chessbank_cheatcodes" \
+          --from-literal="ConnectionStrings__SocialDb=${PG_BASE};Database=chessbank_social" \
+          --from-literal="Jwt__Secret=${LOCAL_JWT}" \
+          --from-literal="AzureStorage__ConnectionString=${AZURITE_CONN}" \
+          --dry-run=client -o yaml | kubectl --context {{ k8s_context }} apply -f -
+      args:
+        executable: /bin/bash
+      no_log: true
+      when: env_name == 'k8s_local' and (k8s_action | default('deploy')) == 'deploy'
+
+    - name: Apply local Kustomize overlay
+      ansible.builtin.command:
+        cmd: "kubectl --context {{ k8s_context }} apply -k {{ playbook_dir }}/../../{{ kustomize_overlay }}"
+      when: env_name == 'k8s_local' and (k8s_action | default('deploy')) == 'deploy'
+
+    - name: Tear down local Kubernetes namespace
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl config use-context {{ k8s_context }}
+        kubectl --context {{ k8s_context }} delete namespace {{ k8s_namespace }} --ignore-not-found
+      args:
+        executable: /bin/bash
+      when: env_name == 'k8s_local' and (k8s_action | default('deploy')) == 'destroy'
+
+    - name: Provision or destroy Azure AKS Terraform infrastructure
+      ansible.builtin.include_role:
+        name: aks_terraform
+      when: env_name in ['dev_aks', 'prod_aks']
+
+    - name: Deploy ChessBank workloads to Azure AKS
+      ansible.builtin.include_role:
+        name: aks_k8s_deploy
+      when: env_name in ['dev_aks', 'prod_aks'] and (k8s_action | default('deploy')) == 'deploy'

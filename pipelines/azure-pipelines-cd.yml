@@ -1,0 +1,80 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  imageTag: '$(Build.BuildId)'
+
+stages:
+  - stage: CI_Gate
+    displayName: '1. Validation Gate (Build, Tests, Security)'
+    jobs:
+      - job: Validate
+        steps:
+          - template: templates/build-dotnet.yml
+          - template: templates/build-angular.yml
+          - template: templates/security-scans.yml
+
+  - stage: Deploy_Dev
+    displayName: '2. Deploy Dev (devchessbank.azurewebsites.net)'
+    dependsOn: CI_Gate
+    condition: succeeded()
+    jobs:
+      - deployment: DeployDevEnvironment
+        environment: 'chessbank-dev'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: AzureCLI@2
+                  displayName: 'Run Ansible Azure Deployment (dev)'
+                  inputs:
+                    azureSubscription: 'ChessBank-Azure-SP'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    inlineScript: |
+                      set -euo pipefail
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_CLIENT_SECRET="$servicePrincipalKey"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                      ansible-playbook infra/ansible/deploy-azure.yml -e "env=dev tag=$(imageTag)"
+
+                - pwsh: ./scripts/azure/smoke-test-azure.ps1 -BankUrl "https://devchessbank.azurewebsites.net" -AdminUrl "https://devchessbank-admin.azurewebsites.net"
+                  displayName: 'PowerShell Smoke Test (dev)'
+
+  - stage: Deploy_Prod
+    displayName: '3. Deploy Prod (chessbank.azurewebsites.net)'
+    dependsOn: Deploy_Dev
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployProdEnvironment
+        environment: 'chessbank-prod' # Configure manual approval gate in Azure DevOps Environments
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: AzureCLI@2
+                  displayName: 'Run Ansible Azure Deployment (prod)'
+                  inputs:
+                    azureSubscription: 'ChessBank-Azure-SP'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    inlineScript: |
+                      set -euo pipefail
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_CLIENT_SECRET="$servicePrincipalKey"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                      ansible-playbook infra/ansible/deploy-azure.yml -e "env=prod tag=$(imageTag)"
+
+                - pwsh: ./scripts/azure/smoke-test-azure.ps1 -BankUrl "https://chessbank.azurewebsites.net" -AdminUrl "https://chessbank-admin.azurewebsites.net"
+                  displayName: 'PowerShell Smoke Test (prod)'

@@ -1,0 +1,56 @@
+---
+- name: Verify required Azure Resource Providers are registered
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      missing=""
+      for p in Microsoft.Compute Microsoft.ContainerService Microsoft.OperationsManagement; do
+        state=$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || echo "NotRegistered")
+        if [ "$state" != "Registered" ]; then
+          missing="${missing} ${p}(${state})"
+        fi
+      done
+      if [ -n "$missing" ]; then
+        echo "Missing Azure Resource Provider registrations:${missing}" >&2
+        echo "Register them once as Subscription Owner/Contributor:" >&2
+        echo "  az provider register --namespace Microsoft.Compute" >&2
+        echo "  az provider register --namespace Microsoft.ContainerService" >&2
+        echo "  az provider register --namespace Microsoft.OperationsManagement" >&2
+        exit 1
+      fi
+    executable: /bin/bash
+  changed_when: false
+  when: k8s_action | default('deploy') == 'deploy'
+
+- name: Initialize AKS Terraform workspace
+  ansible.builtin.command:
+    cmd: "terraform -chdir={{ playbook_dir }}/../terraform/environments/{{ tf_env_dir }} init -input=false"
+  changed_when: false
+
+- name: Apply AKS Terraform infrastructure
+  ansible.builtin.command:
+    cmd: "terraform -chdir={{ playbook_dir }}/../terraform/environments/{{ tf_env_dir }} apply -input=false -auto-approve"
+  environment:
+    TF_VAR_aws_ai_verify_api_key: "{{ lookup('env', 'AWS_AI_VERIFY_API_KEY') }}"
+  when: k8s_action | default('deploy') == 'deploy'
+
+- name: Read AKS Terraform outputs
+  ansible.builtin.command:
+    cmd: "terraform -chdir={{ playbook_dir }}/../terraform/environments/{{ tf_env_dir }} output -json"
+  register: tf_output_raw
+  changed_when: false
+  no_log: true
+  when: k8s_action | default('deploy') == 'deploy'
+
+- name: Parse AKS Terraform outputs
+  ansible.builtin.set_fact:
+    tf_outputs: "{{ tf_output_raw.stdout | from_json }}"
+  no_log: true
+  when: k8s_action | default('deploy') == 'deploy'
+
+- name: Destroy AKS Terraform infrastructure
+  ansible.builtin.command:
+    cmd: "terraform -chdir={{ playbook_dir }}/../terraform/environments/{{ tf_env_dir }} destroy -input=false -auto-approve"
+  environment:
+    TF_VAR_aws_ai_verify_api_key: "{{ lookup('env', 'AWS_AI_VERIFY_API_KEY') }}"
+  when: k8s_action | default('deploy') == 'destroy'

@@ -437,6 +437,17 @@ dialog::backdrop {
 }
 
 /* Utilities */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
 .muted { color: var(--muted); }
 .row { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; }
 .between { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }

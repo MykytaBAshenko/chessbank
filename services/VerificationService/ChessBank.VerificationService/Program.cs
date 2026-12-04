@@ -9,11 +9,13 @@ const string serviceName = "verification-service";
 
 builder.AddChessBankServiceDefaults(serviceName);
 builder.Services.AddHttpClient("AzureVision");
+builder.Services.AddHttpClient("AwsAiVerify", c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddDbContext<VerificationDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("UsersDb")));
 
 builder.Services.AddSingleton<IBlobStorageService, AzureBlobStorageService>();
-builder.Services.AddSingleton<IDocumentVerificationAnalyzer, AzureAiVisionAnalyzer>();
+builder.Services.AddSingleton<AzureAiVisionAnalyzer>();
+builder.Services.AddSingleton<IDocumentVerificationAnalyzer, AwsAiVerificationAnalyzer>();
 builder.Services.AddHostedService<VerificationRequestedConsumer>();
 
 var app = builder.Build();

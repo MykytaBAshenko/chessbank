@@ -1,7 +1,10 @@
-import { Component, ElementRef, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { auditTime } from 'rxjs';
+import { AdminAuthService } from '../core/admin-auth.service';
 
 @Component({
   selector: 'app-admin-users',
@@ -64,13 +67,25 @@ import { HttpClient } from '@angular/common/http';
 })
 export class AdminUsersComponent implements OnInit {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AdminAuthService);
+  private readonly destroyRef = inject(DestroyRef);
   @ViewChild('userDialog') userDialog!: ElementRef<HTMLDialogElement>;
 
   readonly users = signal<any[]>([]);
   readonly overview = signal<any | null>(null);
   q = '';
 
-  ngOnInit() { this.load(); }
+  ngOnInit() {
+    this.load();
+    this.auth.balanceActivity$
+      .pipe(auditTime(200), takeUntilDestroyed(this.destroyRef))
+      .subscribe(evt => {
+        const ov = this.overview();
+        if (this.userDialog?.nativeElement?.open && ov?.user?.id && (!evt.userId || evt.userId === ov.user.id)) {
+          this.http.get<any>(`/api/admin/users/${ov.user.id}/overview`).subscribe(next => this.overview.set(next));
+        }
+      });
+  }
 
   load() {
     const qs = this.q ? `?q=${encodeURIComponent(this.q)}` : '';

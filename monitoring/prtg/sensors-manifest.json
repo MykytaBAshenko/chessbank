@@ -1,0 +1,21 @@
+{
+  "deviceGroup": "ChessBank Cloud",
+  "environments": {
+    "dev": {
+      "bankApp": "https://devchessbank.azurewebsites.net",
+      "adminApp": "https://devchessbank-admin.azurewebsites.net",
+      "script": "chessbank-prtg-sensors.ps1 -Environment dev"
+    },
+    "prod": {
+      "bankApp": "https://chessbank.azurewebsites.net",
+      "adminApp": "https://chessbank-admin.azurewebsites.net",
+      "drBankApp": "https://chessbank-dr.azurewebsites.net",
+      "script": "chessbank-prtg-sensors.ps1 -Environment prod -BankUrl https://chessbank.azurewebsites.net -AdminUrl https://chessbank-admin.azurewebsites.net"
+    }
+  },
+  "thresholds": {
+    "httpLatencyWarningMs": 800,
+    "httpLatencyErrorMs": 2500,
+    "cpuScaleThresholdPercent": 80
+  }
+}

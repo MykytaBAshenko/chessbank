@@ -1,0 +1,19 @@
+version: 1.0
+project:
+  name: ChessBank
+  branch: main
+scan:
+  preset: Checkmarx Default
+  engines:
+    - sast
+    - sca
+    - iac-security
+  exclusions:
+    - "**/node_modules/**"
+    - "**/bin/**"
+    - "**/obj/**"
+    - "**/dist/**"
+thresholds:
+  sast-high: 0
+  sast-critical: 0
+  iac-critical: 0

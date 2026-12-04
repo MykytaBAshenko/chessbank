@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
+using Prometheus;
 
 namespace ChessBank.Shared.Web;
 
@@ -66,6 +67,12 @@ public static class ServiceBootstrapExtensions
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseMiddleware<GlobalExceptionMiddleware>();
 
+        var authProvider = app.Configuration["Auth:Provider"] ?? "LocalJwt";
+        var seedEnv = app.Configuration["SEED_ENVIRONMENT"] ?? app.Environment.EnvironmentName;
+        SecurityMetricsMiddleware.RegisterServiceInfo(serviceName, authProvider, seedEnv);
+        app.UseMiddleware<SecurityMetricsMiddleware>(serviceName);
+        app.UseHttpMetrics();
+
         if (!app.Environment.IsProduction())
         {
             app.UseSwagger();
@@ -96,6 +103,8 @@ public static class ServiceBootstrapExtensions
                     $"{{\"status\":\"{report.Status}\",\"service\":\"{serviceName}\"}}");
             }
         });
+
+        app.MapMetrics("/metrics");
 
         return app;
     }

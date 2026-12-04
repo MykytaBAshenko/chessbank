@@ -17,7 +17,9 @@ builder.Services.AddDbContext<TransactionsDbContext>(o =>
 builder.Services.AddDbContext<CheatcodesDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("CheatcodesDb")));
 
+builder.Services.AddHttpClient("FxRates", c => c.Timeout = TimeSpan.FromSeconds(5));
 builder.Services.AddSingleton<IBalanceNotifier, SignalRBalanceNotifier>();
+builder.Services.AddScoped<IExchangeRateService, ExchangeRateService>();
 builder.Services.AddScoped<BalanceProcessor>();
 builder.Services.AddHostedService<OutboxPublisherWorker<BalancesDbContext>>();
 builder.Services.AddHostedService<UserRegisteredBalanceConsumer>();

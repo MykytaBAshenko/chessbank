@@ -37,11 +37,17 @@ import { ThemeService } from './core/theme.service';
 
         <!-- Mini Live Balances -->
         <div class="mini-vaults">
-          <div class="mini-vault">
+          <div class="mv-status">
+            <span class="mv-title">Wallets</span>
+            <span class="mv-live" [class.online]="signalr.balanceHubConnected()">
+              {{ signalr.balanceHubConnected() ? '● Live' : '○ Syncing' }}
+            </span>
+          </div>
+          <div class="mini-vault" [class.balance-flash]="usdFlash()">
             <span class="mv-cur">USD</span>
             <strong class="mono">{{ usdBalance() | number:'1.2-2' }}</strong>
           </div>
-          <div class="mini-vault">
+          <div class="mini-vault" [class.balance-flash]="eurFlash()">
             <span class="mv-cur">EUR</span>
             <strong class="mono">{{ eurBalance() | number:'1.2-2' }}</strong>
           </div>
@@ -53,8 +59,12 @@ import { ThemeService } from './core/theme.service';
             <span>Dashboard</span>
           </a>
           <a routerLink="/balance" routerLinkActive="active">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
             <span>Wallets &amp; Transfers</span>
+          </a>
+          <a routerLink="/cards" routerLinkActive="active">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+            <span>Cards</span>
           </a>
           <a routerLink="/chess" routerLinkActive="active">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21h6m-4-4v4m-4-4h10l-1.5-5.5C14.8 9 16 6.5 14 4c-1-1-3-1.5-4.5-.5L7 6l2.5 1.5L8 11.5z"/></svg>
@@ -144,12 +154,24 @@ import { ThemeService } from './core/theme.service';
     .brand-sub { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 
     .mini-vaults {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 0.5rem;
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.6rem;
     }
-    .mini-vault { display: flex; flex-direction: column; }
+    .mv-status {
+      grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center;
+      font-size: 0.66rem; letter-spacing: 0.06em; text-transform: uppercase;
+      border-bottom: 1px solid var(--border); padding-bottom: 0.3rem; margin-bottom: 0.1rem;
+    }
+    .mv-title { color: var(--muted); font-weight: 700; }
+    .mv-live { color: var(--muted); font-weight: 700; }
+    .mv-live.online { color: var(--emerald); }
+    .mini-vault { display: flex; flex-direction: column; border-radius: 8px; padding: 0.15rem 0.25rem; transition: background-color 0.3s ease; }
+    .mini-vault.balance-flash { background: rgba(16, 185, 129, 0.18); }
     .mv-cur { font-size: 0.68rem; color: var(--muted); font-weight: 700; letter-spacing: 0.08em; }
     .mini-vault strong { font-size: 0.85rem; color: var(--text); }
+    @media (prefers-reduced-motion: reduce) {
+      .mini-vault { transition: none; }
+    }
 
     .side-nav { display: flex; flex-direction: column; gap: 0.25rem; flex: 1; }
     .side-nav a {
@@ -210,12 +232,14 @@ import { ThemeService } from './core/theme.service';
 export class AppComponent {
   readonly auth = inject(AuthService);
   readonly theme = inject(ThemeService);
-  private readonly signalr = inject(SignalrService);
+  readonly signalr = inject(SignalrService);
   private readonly http = inject(HttpClient);
 
   readonly unreadCount = signal(0);
   readonly usdBalance = signal(0);
   readonly eurBalance = signal(0);
+  readonly usdFlash = signal(false);
+  readonly eurFlash = signal(false);
   readonly toast = signal<string | null>(null);
   readonly mobileMenu = signal(false);
 
@@ -238,10 +262,40 @@ export class AppComponent {
     });
 
     this.signalr.balanceUpdated$.subscribe(evt => {
-      if (evt.currency === 'USD') this.usdBalance.set(evt.newBalance);
-      if (evt.currency === 'EUR') this.eurBalance.set(evt.newBalance);
+      if (evt.currency === 'USD') {
+        this.usdBalance.set(evt.newBalance);
+        this.triggerFlash('USD');
+      }
+      if (evt.currency === 'EUR') {
+        this.eurBalance.set(evt.newBalance);
+        this.triggerFlash('EUR');
+      }
       this.showToast(`Wallet updated: ${Number(evt.newBalance).toFixed(2)} ${evt.currency}`);
     });
+
+    this.signalr.cardUpdated$.subscribe(evt => {
+      const sym = evt.currency === 'USD' ? '$' : '€';
+      const last4 = evt.cardLast4 ?? '••••';
+      if (evt.action === 'CardToCardReceived') {
+        this.showToast(`Card •••• ${last4} received +${sym}${Number(evt.delta).toFixed(2)}`);
+      } else if (evt.action === 'CardToCardSent') {
+        this.showToast(`Sent from card •••• ${last4}: new balance ${sym}${Number(evt.newCardBalance).toFixed(2)}`);
+      } else if (evt.action === 'Created') {
+        this.showToast(`New ${evt.network ?? ''} card •••• ${last4} issued`);
+      } else if (evt.action === 'Frozen' || evt.action === 'Unfrozen') {
+        this.showToast(`Card •••• ${last4} ${evt.action.toLowerCase()}`);
+      } else if (evt.action === 'Deleted' && Number(evt.delta) === 0) {
+        this.showToast(`Card •••• ${last4} deleted`);
+      }
+    });
+
+    this.signalr.balanceReconnected$.subscribe(() => this.refreshSidebarData());
+  }
+
+  private triggerFlash(currency: 'USD' | 'EUR') {
+    const sig = currency === 'USD' ? this.usdFlash : this.eurFlash;
+    sig.set(true);
+    setTimeout(() => sig.set(false), 900);
   }
 
   initials(): string {

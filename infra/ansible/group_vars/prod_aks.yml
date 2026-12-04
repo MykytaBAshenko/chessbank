@@ -1,0 +1,55 @@
+env_name: prod_aks
+tf_env_dir: prod-aks
+k8s_namespace: chessbank
+kustomize_overlay: infra/k8s/overlays/prod-aks
+ingress_nginx_manifest: https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/cloud/deploy.yaml
+install_ingress_nginx: true
+install_cert_manager: true
+cert_manager_manifest: https://github.com/cert-manager/cert-manager/releases/download/v1.17.1/cert-manager.yaml
+bank_dns_label: chessbankaks
+admin_dns_label: chessbankaks-admin
+chessbank_images:
+  - name: user-management-service
+    repo: chessbank/user-management-service
+    dockerfile: services/UserManagementService/Dockerfile
+    context: .
+  - name: admin-management-service
+    repo: chessbank/admin-management-service
+    dockerfile: services/AdminManagementService/Dockerfile
+    context: .
+  - name: notification-service
+    repo: chessbank/notification-service
+    dockerfile: services/NotificationService/Dockerfile
+    context: .
+  - name: verification-service
+    repo: chessbank/verification-service
+    dockerfile: services/VerificationService/Dockerfile
+    context: .
+  - name: balance-service
+    repo: chessbank/balance-service
+    dockerfile: services/BalanceService/Dockerfile
+    context: .
+  - name: chat-service
+    repo: chessbank/chat-service
+    dockerfile: services/ChatService/Dockerfile
+    context: .
+  - name: chess-room-service
+    repo: chessbank/chess-room-service
+    dockerfile: services/ChessRoomService/Dockerfile
+    context: .
+  - name: friendship-service
+    repo: chessbank/friendship-service
+    dockerfile: services/FriendshipService/Dockerfile
+    context: .
+  - name: gateway
+    repo: chessbank/gateway
+    dockerfile: infra/nginx/Dockerfile
+    context: infra/nginx
+  - name: bank-app
+    repo: chessbank/bank-app
+    dockerfile: frontend/bank-app/Dockerfile
+    context: frontend/bank-app
+  - name: admin-app
+    repo: chessbank/admin-app
+    dockerfile: frontend/admin-app/Dockerfile
+    context: frontend/admin-app

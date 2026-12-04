@@ -1,0 +1,72 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'chessbank-microservices'
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['user-management-service:8080']
+        labels: { service: 'user-management' }
+      - targets: ['admin-management-service:8080']
+        labels: { service: 'admin-management' }
+      - targets: ['notification-service:8080']
+        labels: { service: 'notification' }
+      - targets: ['verification-service:8080']
+        labels: { service: 'verification' }
+      - targets: ['balance-service:8080']
+        labels: { service: 'balance' }
+      - targets: ['chat-service:8080']
+        labels: { service: 'chat' }
+      - targets: ['chess-room-service:8080']
+        labels: { service: 'chess-room' }
+      - targets: ['friendship-service:8080']
+        labels: { service: 'friendship' }
+
+  - job_name: 'chessbank-blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://gateway:8080/health
+          - http://bank-app:8080
+          - http://admin-app:8080
+          - http://user-management-service:8080/health/ready
+          - http://admin-management-service:8080/health/ready
+          - http://notification-service:8080/health/ready
+          - http://verification-service:8080/health/ready
+          - http://balance-service:8080/health/ready
+          - http://chat-service:8080/health/ready
+          - http://chess-room-service:8080/health/ready
+          - http://friendship-service:8080/health/ready
+          - https://4yiux3s9yh.execute-api.eu-central-1.amazonaws.com/v1/health
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: 'chessbank-postgres'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+
+  - job_name: 'chessbank-security-monitor'
+    scrape_interval: 30s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['security-monitor:9105']

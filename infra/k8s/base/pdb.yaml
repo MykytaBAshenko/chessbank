@@ -1,0 +1,65 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: bank-app-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: bank-app
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: admin-app-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: admin-app
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: user-management-service-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: user-management-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: balance-service-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: balance-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: chess-room-service-pdb
+  namespace: chessbank
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: chess-room-service

@@ -1,0 +1,5 @@
+env_name: dev
+seed_environment: dev
+tf_dir: "{{ playbook_dir }}/../terraform/environments/dev"
+bank_url: "https://devchessbank.azurewebsites.net"
+admin_url: "https://devchessbank-admin.azurewebsites.net"

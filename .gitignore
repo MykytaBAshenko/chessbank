@@ -26,6 +26,7 @@ coverage/
 *.tfvars
 .terraform/
 .terraform.lock.hcl
+infra/terraform/aws-ai-verify/modules/compute_ai/build/
 
 # OS / Editor
 .DS_Store

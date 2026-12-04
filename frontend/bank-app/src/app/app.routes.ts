@@ -12,6 +12,7 @@ export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
   { path: 'dashboard', canActivate: [authGuard], loadComponent: () => import('./pages/dashboard.component').then(m => m.DashboardComponent) },
   { path: 'balance', canActivate: [authGuard], loadComponent: () => import('./pages/balance.component').then(m => m.BalanceComponent) },
+  { path: 'cards', canActivate: [authGuard], loadComponent: () => import('./pages/cards.component').then(m => m.CardsComponent) },
   { path: 'friends', canActivate: [authGuard], loadComponent: () => import('./pages/friends.component').then(m => m.FriendsComponent) },
   { path: 'chat', canActivate: [authGuard], loadComponent: () => import('./pages/chat.component').then(m => m.ChatComponent) },
   { path: 'chess', canActivate: [authGuard], loadComponent: () => import('./pages/chess.component').then(m => m.ChessComponent) },

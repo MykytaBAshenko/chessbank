@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 import json
+import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 GATEWAY = "http://localhost:8080"
+SEED_PASSWORD = os.environ.get("CHESSBANK_SEED_PASSWORD", "password")  # nosec B105 - local test fixture default
+NEW_USER_PASSWORD = os.environ.get("CHESSBANK_TEST_REG_PASSWORD", "password123")  # nosec B105 - ephemeral test user
 
 
 def req(url, method="GET", data=None, token=None, headers=None):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme}")
     hdrs = dict(headers or {})
     body = None
     if data is not None and not isinstance(data, (bytes, bytearray)):
@@ -21,7 +28,7 @@ def req(url, method="GET", data=None, token=None, headers=None):
         hdrs["Authorization"] = f"Bearer {token}"
     r = urllib.request.Request(url, data=body, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(r, timeout=15) as resp:
+        with urllib.request.urlopen(r, timeout=15) as resp:  # nosec B310 - scheme validated to http/https above
             raw = resp.read().decode("utf-8", errors="replace")
             return resp.status, (json.loads(raw) if raw.strip().startswith(("{", "[")) else raw)
     except urllib.error.HTTPError as e:
@@ -65,17 +72,17 @@ def main():
         assert_true(st == 200, f"Frontend {name} ({url}) returns 200")
 
     # 3. Seeded logins
-    st, u1_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localuser1", "password": "password"})
+    st, u1_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localuser1", "password": SEED_PASSWORD})
     assert_true(st == 200 and "token" in u1_auth, "Seeded localuser1 login works")
     u1_tok = u1_auth["token"]
     u1_id = u1_auth["user"]["id"]
 
-    st, u2_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localuser2", "password": "password"})
+    st, u2_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localuser2", "password": SEED_PASSWORD})
     assert_true(st == 200 and "token" in u2_auth, "Seeded localuser2 login works")
     u2_tok = u2_auth["token"]
     u2_id = u2_auth["user"]["id"]
 
-    st, adm_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localadmin", "password": "password"})
+    st, adm_auth = req(f"{GATEWAY}/api/auth/login", "POST", {"usernameOrEmail": "localadmin", "password": SEED_PASSWORD})
     assert_true(st == 200 and adm_auth["user"]["role"] == "Admin", "Seeded localadmin login works")
     adm_tok = adm_auth["token"]
 
@@ -92,7 +99,7 @@ def main():
     reg_payload = {
         "username": f"verify_{suffix}",
         "email": f"verify_{suffix}@chessbank.local",
-        "password": "password123",
+        "password": NEW_USER_PASSWORD,
         "firstName": "Verify",
         "lastName": "Tester",
         "phone": "+1-555-9999",
@@ -212,10 +219,11 @@ def main():
     def check_chess_payout():
         _, b = req(f"{GATEWAY}/api/balance/me", token=u2_tok)
         usd = next(x["amount"] for x in b if x["currency"] == "USD")
-        return usd == u2_usd_pre_chess + 50
+        # 100 USD pot minus 0.50 + 1% (1.50 USD) bank commission = 98.50 payout (+48.50 net)
+        return usd == u2_usd_pre_chess + 48.5
 
     wait_until(check_chess_payout, timeout=25, label="Kafka chess payout settlement")
-    print("PASS: Staked chess game settled via Kafka (+50 USD net to winner)")
+    print("PASS: Staked chess game settled via Kafka (+48.50 USD net after 1.50 USD bank fee)")
 
     # 11. Admin dashboard, cheatcode creation, audit logs
     st, dash = req(f"{GATEWAY}/api/admin/dashboard", token=adm_tok)

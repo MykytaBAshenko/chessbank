@@ -1,0 +1,27 @@
+steps:
+  - task: UseDotNet@2
+    displayName: 'Install .NET 8 SDK'
+    inputs:
+      packageType: sdk
+      version: '8.0.x'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Restore .NET solution'
+    inputs:
+      command: restore
+      projects: 'services/ChessBank.sln'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Build .NET solution (Release)'
+    inputs:
+      command: build
+      projects: 'services/ChessBank.sln'
+      arguments: '--configuration Release --no-restore'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Run xUnit tests with coverage'
+    inputs:
+      command: test
+      projects: 'tests/ChessBank.Tests/ChessBank.Tests.csproj'
+      arguments: '--configuration Release --no-build --collect:"XPlat Code Coverage"'
+      publishTestResults: true

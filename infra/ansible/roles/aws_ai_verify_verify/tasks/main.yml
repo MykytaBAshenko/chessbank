@@ -1,0 +1,27 @@
+---
+- name: Verify live AWS API Gateway health endpoint
+  ansible.builtin.uri:
+    url: "{{ aws_ai_outputs.health_url.value }}"
+    method: GET
+    status_code: 200
+  register: aws_health_res
+  retries: 10
+  delay: 3
+  until: aws_health_res.status == 200
+
+- name: Verify /v1/verify rejects missing API key with 401
+  ansible.builtin.uri:
+    url: "{{ aws_ai_outputs.verify_url.value }}"
+    method: POST
+    body_format: json
+    body: {}
+    status_code: 401
+
+- name: Verify authenticated /v1/jobs/{jobId} path reaches DynamoDB (404 on unknown job)
+  ansible.builtin.uri:
+    url: "{{ aws_ai_outputs.api_endpoint.value }}/v1/jobs/ansible-smoke-check"
+    method: GET
+    headers:
+      X-Api-Key: "{{ aws_ai_outputs.api_key.value }}"
+    status_code: 404
+  no_log: true

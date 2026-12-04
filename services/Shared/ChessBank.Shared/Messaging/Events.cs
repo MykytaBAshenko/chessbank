@@ -35,7 +35,8 @@ public sealed record BalanceTransactionRequestedEvent(
     string Currency,        // USD | EUR
     decimal Amount,
     string? Cheatcode,
-    string Description);
+    string Description,
+    string? TargetCurrency = null);
 
 public sealed record BalanceUpdatedEvent(
     Guid UserId,

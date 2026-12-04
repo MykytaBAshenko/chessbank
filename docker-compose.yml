@@ -171,6 +171,8 @@ services:
       AzureStorage__ContainerName: ${AZURE_STORAGE_CONTAINER:-identity-documents}
       AzureAiVision__Endpoint: ${AZURE_AI_VISION_ENDPOINT:-}
       AzureAiVision__Key: ${AZURE_AI_VISION_KEY:-}
+      AwsAiVerify__Endpoint: ${AWS_AI_VERIFY_ENDPOINT:-}
+      AwsAiVerify__ApiKey: ${AWS_AI_VERIFY_API_KEY:-}
     ports:
       - "5004:8080"
     depends_on:
@@ -357,7 +359,7 @@ services:
       dockerfile: Dockerfile
     container_name: chessbank-bank-app
     ports:
-      - "4200:80"
+      - "4200:8080"
     depends_on:
       gateway:
         condition: service_healthy
@@ -370,7 +372,7 @@ services:
       dockerfile: Dockerfile
     container_name: chessbank-admin-app
     ports:
-      - "4201:80"
+      - "4201:8080"
     depends_on:
       gateway:
         condition: service_healthy

@@ -1,0 +1,82 @@
+groups:
+  - name: chessbank_availability
+    rules:
+      - alert: ChessBankMicroserviceDown
+        expr: up{job="chessbank-microservices"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Microservice {{ $labels.instance }} is down"
+          description: "Prometheus could not scrape /metrics from {{ $labels.instance }} for 1 minute."
+
+      - alert: ChessBankEndpointDown
+        expr: probe_success{job="chessbank-blackbox-http"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP endpoint probe failed for {{ $labels.instance }}"
+          description: "Blackbox HTTP 2xx probe to {{ $labels.instance }} failed for 1 minute."
+
+      - alert: ChessBankHighErrorRate
+        expr: |
+          (
+            sum by (job, instance) (rate(http_requests_received_total{code=~"5.."}[5m]))
+            /
+            clamp_min(sum by (job, instance) (rate(http_requests_received_total[5m])), 0.001)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error rate on {{ $labels.instance }}"
+          description: "HTTP 5xx ratio exceeded 5% over the last 5 minutes."
+
+      - alert: ChessBankHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le, instance) (rate(http_request_duration_seconds_bucket[5m]))) > 1.5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High P95 latency on {{ $labels.instance }}"
+          description: "95th percentile HTTP latency exceeded 1.5s."
+
+  - name: chessbank_security
+    rules:
+      - alert: ChessBankAuthFailureSpike
+        expr: sum by (service) (increase(chessbank_security_auth_failures_total[5m])) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Auth failure spike on {{ $labels.service }}"
+          description: "More than 10 HTTP 401/403 auth failures detected in 5 minutes."
+
+      - alert: ChessBankCriticalVulnerability
+        expr: chessbank_security_trivy_vulns{severity="CRITICAL"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical dependency vulnerability detected by Trivy"
+          description: "Trivy found {{ $value }} CRITICAL CVE(s) in project dependencies."
+
+      - alert: ChessBankSecretExposed
+        expr: sum(chessbank_security_trivy_secrets) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Potential hardcoded secret detected in repository"
+          description: "Trivy secret scanner found {{ $value }} potential secret(s)."
+
+      - alert: ChessBankIaCCriticalMisconfig
+        expr: chessbank_security_trivy_misconfigs{severity="CRITICAL"} > 0
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "Critical IaC/container misconfiguration detected"
+          description: "Trivy config scanner found {{ $value }} CRITICAL IaC misconfiguration(s)."

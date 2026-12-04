@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chessbank-config
+  namespace: chessbank
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  SEED_ENVIRONMENT: "prod"
+  Auth__Issuer: "https://chessbankaks.swedencentral.cloudapp.azure.com"
+  Cors__AllowedOrigins__0: "https://chessbankaks.swedencentral.cloudapp.azure.com"
+  Cors__AllowedOrigins__1: "https://chessbankaks-admin.swedencentral.cloudapp.azure.com"
+  NGINX_RESOLVER: "10.240.0.10"
+  Kafka__SecurityProtocol: "SaslSsl"
+  Kafka__SaslMechanism: "Plain"
+  Kafka__SaslUsername: "$ConnectionString"

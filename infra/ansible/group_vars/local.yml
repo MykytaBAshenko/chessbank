@@ -1,0 +1,5 @@
+env_name: local
+seed_environment: local
+bank_url: "http://localhost:4200"
+admin_url: "http://localhost:4201"
+gateway_url: "http://localhost:8080"

@@ -9,9 +9,15 @@ export class SignalrService {
   private connections: signalR.HubConnection[] = [];
   private chatHub?: signalR.HubConnection;
   private chessHub?: signalR.HubConnection;
+  private balanceRetryTimer?: ReturnType<typeof setTimeout>;
   private started = false;
 
+  readonly balanceHubConnected = signal(false);
   readonly balanceUpdated$ = new Subject<any>();
+  readonly cardUpdated$ = new Subject<any>();
+  readonly fxRateUpdated$ = new Subject<any>();
+  readonly moneyRequestUpdated$ = new Subject<any>();
+  readonly balanceReconnected$ = new Subject<void>();
   readonly notificationReceived$ = new Subject<any>();
   readonly presenceChanged$ = new Subject<{ userId: string; isOnline: boolean }>();
   readonly chatMessage$ = new Subject<any>();
@@ -31,6 +37,15 @@ export class SignalrService {
 
     const balanceHub = buildHub('/hubs/balance');
     balanceHub.on('BalanceUpdated', evt => this.balanceUpdated$.next(evt));
+    balanceHub.on('CardUpdated', evt => this.cardUpdated$.next(evt));
+    balanceHub.on('FxRateUpdated', fx => this.fxRateUpdated$.next(fx));
+    balanceHub.on('MoneyRequestUpdated', evt => this.moneyRequestUpdated$.next(evt));
+    balanceHub.onreconnecting(() => this.balanceHubConnected.set(false));
+    balanceHub.onreconnected(() => {
+      this.balanceHubConnected.set(true);
+      this.balanceReconnected$.next();
+    });
+    balanceHub.onclose(() => this.balanceHubConnected.set(false));
 
     const notifHub = buildHub('/hubs/notifications');
     notifHub.on('NotificationReceived', evt => this.notificationReceived$.next(evt));
@@ -55,7 +70,23 @@ export class SignalrService {
     this.chessHub.on('LobbyUpdated', data => this.chessUpdated$.next({ type: 'LobbyUpdated', ...data }));
 
     this.connections = [balanceHub, notifHub, presenceHub, this.chatHub, this.chessHub];
-    await Promise.allSettled(this.connections.map(c => c.start()));
+    this.startBalanceWithRetry(balanceHub);
+    await Promise.allSettled([notifHub, presenceHub, this.chatHub, this.chessHub].map(c => c.start()));
+  }
+
+  private startBalanceWithRetry(hub: signalR.HubConnection) {
+    if (!this.started || !this.auth.token()) return;
+    hub.start()
+      .then(() => {
+        if (this.started) this.balanceHubConnected.set(true);
+      })
+      .catch(() => {
+        this.balanceHubConnected.set(false);
+        if (this.started && this.auth.token()) {
+          clearTimeout(this.balanceRetryTimer);
+          this.balanceRetryTimer = setTimeout(() => this.startBalanceWithRetry(hub), 3000);
+        }
+      });
   }
 
   async joinChatRoom(roomId: string) {
@@ -72,6 +103,9 @@ export class SignalrService {
 
   async stopAll(): Promise<void> {
     this.started = false;
+    clearTimeout(this.balanceRetryTimer);
+    this.balanceRetryTimer = undefined;
+    this.balanceHubConnected.set(false);
     await Promise.allSettled(this.connections.map(c => c.stop()));
     this.connections = [];
   }

@@ -1,0 +1,6 @@
+---
+- name: Run Python unit tests for AwsAiVerifyService
+  ansible.builtin.command: python3 -m unittest discover -s services/AwsAiVerifyService/tests -v
+  args:
+    chdir: "{{ project_root }}"
+  changed_when: false

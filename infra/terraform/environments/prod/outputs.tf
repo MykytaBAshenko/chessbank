@@ -1,0 +1,14 @@
+output "resource_group_name" { value = local.rg_name }
+output "acr_name" { value = module.compute_backend.acr_name }
+output "acr_login_server" { value = module.compute_backend.acr_login_server }
+output "gateway_fqdn" { value = module.compute_backend.gateway_fqdn }
+output "bank_app_name" { value = module.compute_frontend.bank_app_name }
+output "admin_app_name" { value = module.compute_frontend.admin_app_name }
+output "bank_app_url" { value = module.compute_frontend.bank_app_url }
+output "admin_app_url" { value = module.compute_frontend.admin_app_url }
+output "bank_dr_url" { value = module.compute_frontend.bank_dr_url }
+output "postgres_fqdn" { value = module.database.fqdn }
+output "container_app_names" { value = module.compute_backend.container_app_names }
+output "waf_policy_id" { value = var.enable_waf ? module.waf[0].waf_policy_id : null }
+output "waf_bank_url" { value = var.enable_waf ? module.waf[0].bank_waf_url : null }
+output "waf_admin_url" { value = var.enable_waf ? module.waf[0].admin_waf_url : null }

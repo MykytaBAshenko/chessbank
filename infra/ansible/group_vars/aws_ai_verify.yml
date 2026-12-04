@@ -1,0 +1,12 @@
+aws_region: "eu-central-1"
+aws_project_name: "chessbank-ai-verify"
+aws_env_name: "shared"
+aws_tf_dir: "{{ playbook_dir }}/../terraform/aws-ai-verify"
+project_root: "{{ playbook_dir }}/../.."
+min_face_confidence: 85.0
+require_face_match: false
+face_match_threshold: 75.0
+wire_local: true
+restart_local: false
+wire_azure_env: "none" # none | dev | prod | all
+tf_action: "apply"     # apply | destroy

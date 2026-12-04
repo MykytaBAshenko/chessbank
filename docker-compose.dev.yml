@@ -1,0 +1,42 @@
+services:
+  bank-app:
+    build:
+      context: ./frontend/bank-app
+      dockerfile: Dockerfile
+      target: deps
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=384"
+    command: ["./node_modules/.bin/ng", "serve", "--host", "0.0.0.0", "--port", "8080", "--proxy-config", "proxy.conf.json", "--poll", "1000"]
+    volumes:
+      - ./frontend/bank-app/src:/app/src:ro
+      - ./frontend/bank-app/angular.json:/app/angular.json:ro
+      - ./frontend/bank-app/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend/bank-app/tsconfig.app.json:/app/tsconfig.app.json:ro
+      - ./frontend/bank-app/proxy.conf.json:/app/proxy.conf.json:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  admin-app:
+    build:
+      context: ./frontend/admin-app
+      dockerfile: Dockerfile
+      target: deps
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=384"
+    command: ["./node_modules/.bin/ng", "serve", "--host", "0.0.0.0", "--port", "8080", "--proxy-config", "proxy.conf.json", "--poll", "1000"]
+    volumes:
+      - ./frontend/admin-app/src:/app/src:ro
+      - ./frontend/admin-app/angular.json:/app/angular.json:ro
+      - ./frontend/admin-app/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend/admin-app/tsconfig.app.json:/app/tsconfig.app.json:ro
+      - ./frontend/admin-app/proxy.conf.json:/app/proxy.conf.json:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s

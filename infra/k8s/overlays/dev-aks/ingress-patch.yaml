@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chessbank-ingress
+  namespace: chessbank
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: devchessbankaks.swedencentral.cloudapp.azure.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bank-app
+                port:
+                  number: 8080
+    - host: devchessbankaks-admin.swedencentral.cloudapp.azure.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: admin-app
+                port:
+                  number: 8080

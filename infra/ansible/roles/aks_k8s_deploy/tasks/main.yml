@@ -1,0 +1,196 @@
+---
+- name: Select active Docker context for ACR login and push
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if timeout 3 docker --context desktop-linux info >/dev/null 2>&1; then
+      echo "desktop-linux"
+    else
+      echo "default"
+    fi
+  args:
+    executable: /bin/bash
+  register: acr_docker_ctx
+  changed_when: false
+
+- name: Log in to Azure Container Registry with Docker
+  ansible.builtin.shell: |
+    set -euo pipefail
+    TOKEN=$(az acr login --name {{ tf_outputs.acr_name.value }} --expose-token --output tsv --query accessToken)
+    echo "$TOKEN" | docker --context {{ acr_docker_ctx.stdout | trim }} login {{ tf_outputs.acr_login_server.value }} --username 00000000-0000-0000-0000-000000000000 --password-stdin
+  args:
+    executable: /bin/bash
+  no_log: true
+  changed_when: false
+
+- name: Build or reuse and push ChessBank images to ACR for AKS
+  ansible.builtin.shell: |
+    set -euo pipefail
+    DCTX="{{ acr_docker_ctx.stdout | trim }}"
+    SRC="{{ item.repo }}:latest"
+    DST="{{ tf_outputs.acr_login_server.value }}/{{ item.repo }}:latest"
+    if [ "${REBUILD:-0}" = "1" ] || ! docker --context "$DCTX" image inspect "$SRC" >/dev/null 2>&1; then
+      if [ "${REBUILD:-0}" != "1" ] && docker --context "$DCTX" image inspect "chessbank-{{ item.name }}:latest" >/dev/null 2>&1; then
+        docker --context "$DCTX" tag "chessbank-{{ item.name }}:latest" "$SRC"
+      else
+        docker --context "$DCTX" build -t "$SRC" -f "{{ playbook_dir }}/../../{{ item.dockerfile }}" "{{ playbook_dir }}/../../{{ item.context }}"
+      fi
+    fi
+    docker --context "$DCTX" tag "$SRC" "$DST"
+    docker --context "$DCTX" push "$DST"
+  args:
+    executable: /bin/bash
+  loop: "{{ chessbank_images }}"
+
+- name: Fetch AKS cluster credentials
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mkdir -p "$HOME/.kube"
+    if [ -f "$HOME/.kube/config" ] && ! grep -q '^clusters:' "$HOME/.kube/config"; then
+      cp "$HOME/.kube/config" "$HOME/.kube/config.bak"
+      rm -f "$HOME/.kube/config"
+    fi
+    az aks get-credentials \
+      --resource-group {{ tf_outputs.resource_group_name.value }} \
+      --name {{ tf_outputs.aks_cluster_name.value }} \
+      --overwrite-existing
+    kubectl config use-context {{ tf_outputs.aks_cluster_name.value }}
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install and expose ingress-nginx controller with Azure DNS labels
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl delete svc bank-app-lb admin-app-lb -n {{ k8s_namespace }} --ignore-not-found
+    kubectl apply -f {{ ingress_nginx_manifest }}
+    kubectl rollout status deployment/ingress-nginx-controller -n ingress-nginx --timeout=240s
+    kubectl patch svc ingress-nginx-controller -n ingress-nginx --type merge -p '{"spec":{"externalTrafficPolicy":"Cluster"},"metadata":{"annotations":{"service.beta.kubernetes.io/azure-dns-label-name":"{{ bank_dns_label }}"}}}'
+    kubectl patch svc ingress-nginx-controller -n ingress-nginx --type json -p '[{"op":"remove","path":"/spec/ports/0/appProtocol"},{"op":"remove","path":"/spec/ports/1/appProtocol"}]' >/dev/null 2>&1 || true
+    cat <<EOF | kubectl apply -f -
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: ingress-nginx-admin-lb
+      namespace: ingress-nginx
+      annotations:
+        service.beta.kubernetes.io/azure-dns-label-name: "{{ admin_dns_label }}"
+    spec:
+      type: LoadBalancer
+      externalTrafficPolicy: Cluster
+      selector:
+        app.kubernetes.io/name: ingress-nginx
+        app.kubernetes.io/instance: ingress-nginx
+        app.kubernetes.io/component: controller
+      ports:
+        - name: http
+          port: 80
+          targetPort: http
+          protocol: TCP
+        - name: https
+          port: 443
+          targetPort: https
+          protocol: TCP
+    EOF
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: install_ingress_nginx | default(false)
+
+- name: Install cert-manager for Let's Encrypt TLS certificates
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl apply -f {{ cert_manager_manifest }}
+    for dep in cert-manager cert-manager-cainjector cert-manager-webhook; do
+      kubectl rollout status deployment/"$dep" -n cert-manager --timeout=180s
+    done
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: install_cert_manager | default(false)
+
+- name: Ensure target namespace exists
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl create namespace {{ k8s_namespace }} --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Create or update runtime Kubernetes secrets from Terraform outputs
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PG_HOST="{{ tf_outputs.postgres_fqdn.value }}"
+    PG_USER="{{ tf_outputs.postgres_admin_username.value }}"
+    PG_PASS="{{ tf_outputs.postgres_admin_password.value }}"
+    PG_BASE="Host=${PG_HOST};Port=5432;Username=${PG_USER};Password=${PG_PASS};Ssl Mode=Require;Trust Server Certificate=true"
+    kubectl create secret generic chessbank-secrets \
+      --namespace {{ k8s_namespace }} \
+      --from-literal="ConnectionStrings__UsersDb=${PG_BASE};Database=chessbank_users" \
+      --from-literal="ConnectionStrings__NotificationsDb=${PG_BASE};Database=chessbank_notifications" \
+      --from-literal="ConnectionStrings__BalancesDb=${PG_BASE};Database=chessbank_balances" \
+      --from-literal="ConnectionStrings__TransactionsDb=${PG_BASE};Database=chessbank_transactions" \
+      --from-literal="ConnectionStrings__CheatcodesDb=${PG_BASE};Database=chessbank_cheatcodes" \
+      --from-literal="ConnectionStrings__SocialDb=${PG_BASE};Database=chessbank_social" \
+      --from-literal="Jwt__Secret={{ tf_outputs.jwt_secret.value }}" \
+      --from-literal="Auth__SigningKey={{ tf_outputs.jwt_secret.value }}" \
+      --from-literal="Kafka__SaslPassword={{ tf_outputs.kafka_sasl_connection_string.value }}" \
+      --from-literal="AzureStorage__ConnectionString={{ tf_outputs.storage_connection_string.value }}" \
+      --from-literal="AzureAiVision__Key={{ tf_outputs.vision_key.value }}" \
+      --from-literal="AwsAiVerify__ApiKey={{ tf_outputs.aws_ai_verify_api_key.value }}" \
+      --from-literal="ApplicationInsights__ConnectionString={{ tf_outputs.app_insights_connection_string.value }}" \
+      --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  no_log: true
+
+- name: Apply Kustomize manifests with ACR registry images
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ACR="{{ tf_outputs.acr_login_server.value }}"
+    kubectl kustomize "{{ playbook_dir }}/../../{{ kustomize_overlay }}" \
+      | sed "s|image: chessbank/|image: ${ACR}/chessbank/|g" \
+      | kubectl apply -f -
+  args:
+    executable: /bin/bash
+
+- name: Configure ACR imagePullSecret when ACR admin credentials are used
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl create secret docker-registry acr-pull-secret \
+      --namespace {{ k8s_namespace }} \
+      --docker-server="{{ tf_outputs.acr_login_server.value }}" \
+      --docker-username="{{ tf_outputs.acr_admin_username.value }}" \
+      --docker-password="{{ tf_outputs.acr_admin_password.value }}" \
+      --dry-run=client -o yaml | kubectl apply -f -
+    kubectl patch serviceaccount chessbank-workload \
+      --namespace {{ k8s_namespace }} \
+      --type merge \
+      -p '{"imagePullSecrets":[{"name":"acr-pull-secret"}]}'
+  args:
+    executable: /bin/bash
+  no_log: true
+  when: (tf_outputs.acr_admin_username.value | default('')) != ''
+
+- name: Patch runtime cloud endpoints in ConfigMap
+  ansible.builtin.command:
+    cmd: >-
+      kubectl patch configmap chessbank-config
+      --namespace {{ k8s_namespace }}
+      --type merge
+      -p '{{ {
+        "data": {
+          "Kafka__BootstrapServers": tf_outputs.kafka_bootstrap_servers.value,
+          "AzureAiVision__Endpoint": tf_outputs.vision_endpoint.value,
+          "AwsAiVerify__Endpoint": tf_outputs.aws_ai_verify_endpoint.value
+        }
+      } | to_json }}'
+
+- name: Restart workloads to pick up updated ConfigMap and Secrets
+  ansible.builtin.command:
+    cmd: "kubectl rollout restart deployment/{{ item.name }} -n {{ k8s_namespace }}"
+  loop: "{{ chessbank_images }}"
+
+- name: Wait for deployments to become ready
+  ansible.builtin.command:
+    cmd: "kubectl rollout status deployment/{{ item.name }} -n {{ k8s_namespace }} --timeout=300s"
+  loop: "{{ chessbank_images }}"

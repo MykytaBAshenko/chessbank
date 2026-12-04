@@ -1,0 +1,43 @@
+parameters:
+  - name: enableSonarQube
+    type: boolean
+    default: true
+  - name: enableCheckmarx
+    type: boolean
+    default: true
+
+steps:
+  - ${{ if eq(parameters.enableSonarQube, true) }}:
+      - task: SonarQubePrepare@6
+        displayName: 'SonarQube Prepare Analysis'
+        continueOnError: true
+        inputs:
+          SonarQube: 'ChessBank-SonarQube'
+          scannerMode: 'CLI'
+          configMode: 'file'
+          configFile: 'sonar-project.properties'
+
+      - task: SonarQubeAnalyze@6
+        displayName: 'SonarQube Run Analysis'
+        continueOnError: true
+
+      - task: SonarQubePublish@6
+        displayName: 'SonarQube Publish Quality Gate'
+        continueOnError: true
+        inputs:
+          pollingTimeoutSec: '300'
+
+  - ${{ if eq(parameters.enableCheckmarx, true) }}:
+      - task: CheckmarxAST@2
+        displayName: 'Checkmarx SAST Scan'
+        continueOnError: true
+        inputs:
+          CheckmarxService: 'ChessBank-Checkmarx'
+          projectName: 'ChessBank'
+          branchName: '$(Build.SourceBranchName)'
+          additionalParams: '--file-filter "!**/node_modules/**,!**/bin/**,!**/obj/**"'
+
+  - script: |
+      docker run --rm -v "$(Build.SourcesDirectory):/repo" aquasec/trivy:0.58.2 config --exit-code 0 /repo/infra/terraform
+      docker run --rm -v "$(Build.SourcesDirectory):/repo" aquasec/trivy:0.58.2 fs --scanners vuln,secret --skip-dirs /repo/.git --skip-dirs "**/node_modules" --skip-files /repo/.env --exit-code 0 /repo
+    displayName: 'Trivy IaC, Vulnerability (SCA) & Secret Scans'

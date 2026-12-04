@@ -1,0 +1,5 @@
+env_name: prod
+seed_environment: prod
+tf_dir: "{{ playbook_dir }}/../terraform/environments/prod"
+bank_url: "https://chessbank.azurewebsites.net"
+admin_url: "https://chessbank-admin.azurewebsites.net"

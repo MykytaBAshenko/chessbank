@@ -1,0 +1,149 @@
+{
+  "title": "ChessBank — Security & Compliance (DevSecOps)",
+  "uid": "chessbank-security",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "gauge",
+      "title": "Security Posture Score",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 5 },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "unit": "none",
+          "thresholds": {
+            "steps": [
+              { "color": "red", "value": 0 },
+              { "color": "orange", "value": 60 },
+              { "color": "green", "value": 85 }
+            ]
+          }
+        }
+      },
+      "targets": [{ "expr": "chessbank_security_posture_score", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Critical + High CVEs (Trivy SCA)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 5 },
+      "options": { "colorMode": "background", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [{ "color": "green", "value": 0 }, { "color": "orange", "value": 1 }, { "color": "red", "value": 5 }] } } },
+      "targets": [{ "expr": "sum(chessbank_security_trivy_vulns{severity=~\"CRITICAL|HIGH\"})", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Critical + High IaC Misconfigs",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 5 },
+      "options": { "colorMode": "background", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [{ "color": "green", "value": 0 }, { "color": "orange", "value": 1 }, { "color": "red", "value": 5 }] } } },
+      "targets": [{ "expr": "sum(chessbank_security_trivy_misconfigs{severity=~\"CRITICAL|HIGH\"})", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Exposed Secrets (Trivy)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 5 },
+      "options": { "colorMode": "background", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [{ "color": "green", "value": 0 }, { "color": "red", "value": 1 }] } } },
+      "targets": [{ "expr": "sum(chessbank_security_trivy_secrets)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Runtime 401/403 Auth Failures",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 5 },
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [{ "color": "green", "value": 0 }, { "color": "orange", "value": 10 }, { "color": "red", "value": 50 }] } } },
+      "targets": [{ "expr": "sum(chessbank_security_auth_failures_total)", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "SonarQube Server",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 5 },
+      "options": { "colorMode": "background", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{ "type": "value", "options": { "0": { "text": "OFFLINE", "color": "orange" }, "1": { "text": "UP", "color": "green" } } }]
+        }
+      },
+      "targets": [{ "expr": "chessbank_security_sonarqube_up", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Trivy Dependency CVEs by Severity (NuGet / npm / pip)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 5, "w": 8, "h": 7 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient" },
+      "targets": [{ "expr": "chessbank_security_trivy_vulns", "legendFormat": "{{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "Trivy IaC & Container Misconfigs (Terraform / Dockerfiles)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 8, "y": 5, "w": 8, "h": 7 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient" },
+      "targets": [{ "expr": "chessbank_security_trivy_misconfigs", "legendFormat": "{{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "SAST Findings (Bandit Python + ChessBank C#/TS Rules)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 16, "y": 5, "w": 8, "h": 7 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient" },
+      "targets": [{ "expr": "chessbank_security_sast_findings", "legendFormat": "{{engine}} - {{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Runtime 401/403 Authentication Failures by Microservice",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 7 },
+      "targets": [{ "expr": "sum by (service, status) (chessbank_security_auth_failures_total)", "legendFormat": "{{service}} ({{status}})", "refId": "A" }]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Runtime 400/429 Bad Request & 5xx Faults by Microservice",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 7 },
+      "targets": [
+        { "expr": "sum by (service, status) (chessbank_security_client_errors_total)", "legendFormat": "{{service}} {{status}}", "refId": "A" },
+        { "expr": "sum by (service, status) (chessbank_security_server_errors_total)", "legendFormat": "{{service}} {{status}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Active Prometheus Security & Availability Alerts",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 19, "w": 14, "h": 7 },
+      "targets": [{ "expr": "ALERTS{alertstate=\"firing\"}", "format": "table", "instant": true, "refId": "A" }]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "SonarQube Code Quality Metrics (when SonarQube is running)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 14, "y": 19, "w": 10, "h": 7 },
+      "targets": [{ "expr": "chessbank_security_sonarqube_metric", "format": "table", "instant": true, "refId": "A" }]
+    }
+  ]
+}

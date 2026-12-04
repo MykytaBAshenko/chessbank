@@ -1,0 +1,13 @@
+{
+  "/api": {
+    "target": "http://gateway:8080",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/hubs": {
+    "target": "http://gateway:8080",
+    "secure": false,
+    "changeOrigin": true,
+    "ws": true
+  }
+}

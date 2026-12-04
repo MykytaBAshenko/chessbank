@@ -1,0 +1,36 @@
+---
+- name: Deploy and Wire ChessBank Always-On AWS AI Verification Service
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/group_vars/aws_ai_verify.yml"
+  tasks:
+    - name: Phase 1 - Run AWS AI Verify Python unit tests
+      ansible.builtin.include_role:
+        name: aws_ai_verify_test
+      when: tf_action != 'destroy'
+
+    - name: Phase 2 - Provision or destroy AWS infrastructure via Terraform
+      ansible.builtin.include_role:
+        name: aws_ai_verify_terraform
+
+    - name: Phase 3 - Smoke-test live AWS API Gateway, Auth, and DynamoDB
+      ansible.builtin.include_role:
+        name: aws_ai_verify_verify
+      when: tf_action != 'destroy'
+
+    - name: Phase 4 - Wire AWS endpoint & API key into local .env and Azure environments
+      ansible.builtin.include_role:
+        name: aws_ai_verify_wire
+      when: tf_action != 'destroy'
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "AWS AI Verify URL: {{ aws_ai_outputs.api_endpoint.value }}"
+          - "Health Check: {{ aws_ai_outputs.health_url.value }}"
+          - "SQS Queue: {{ aws_ai_outputs.sqs_queue_url.value }}"
+          - "S3 Staging Bucket: {{ aws_ai_outputs.s3_bucket_name.value }}"
+          - "Local .env updated (wire_local={{ wire_local }}). Restart local verifier with: docker compose up -d --no-deps verification-service"
+      when: tf_action != 'destroy'

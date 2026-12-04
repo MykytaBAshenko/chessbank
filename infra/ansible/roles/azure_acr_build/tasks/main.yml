@@ -1,0 +1,42 @@
+---
+- name: Login to Azure Container Registry on native Docker daemon
+  ansible.builtin.shell: |
+    set -euo pipefail
+    az acr login --name "{{ tf_outputs.acr_name.value }}" --expose-token --output tsv --query accessToken | \
+      docker --context default login "{{ tf_outputs.acr_login_server.value }}" \
+        --username 00000000-0000-0000-0000-000000000000 --password-stdin
+  args:
+    executable: /bin/bash
+  no_log: true
+  changed_when: false
+
+- name: Build and push all backend microservice images to ACR
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ACR="{{ tf_outputs.acr_login_server.value }}"
+    TAG="{{ image_tag | default('latest') }}"
+    REBUILD="{{ (rebuild | default(false) | bool) | lower }}"
+    if [ "$REBUILD" != "true" ] && docker --context default image inspect "{{ item.local_image }}" >/dev/null 2>&1; then
+      docker --context default tag "{{ item.local_image }}" "$ACR/{{ item.image }}:$TAG"
+      docker --context default tag "{{ item.local_image }}" "$ACR/{{ item.image }}:latest"
+    else
+      docker --context default build -f "{{ item.dockerfile }}" -t "{{ item.local_image }}" -t "$ACR/{{ item.image }}:$TAG" -t "$ACR/{{ item.image }}:latest" "{{ item.context }}"
+    fi
+    docker --context default push "$ACR/{{ item.image }}:$TAG"
+    docker --context default push "$ACR/{{ item.image }}:latest"
+  args:
+    executable: /bin/bash
+    chdir: "{{ playbook_dir }}/../.."
+  loop:
+    - { image: "chessbank-user-management-service", local_image: "chessbank/user-management-service:latest", dockerfile: "services/UserManagementService/Dockerfile", context: "." }
+    - { image: "chessbank-admin-management-service", local_image: "chessbank/admin-management-service:latest", dockerfile: "services/AdminManagementService/Dockerfile", context: "." }
+    - { image: "chessbank-notification-service", local_image: "chessbank/notification-service:latest", dockerfile: "services/NotificationService/Dockerfile", context: "." }
+    - { image: "chessbank-verification-service", local_image: "chessbank/verification-service:latest", dockerfile: "services/VerificationService/Dockerfile", context: "." }
+    - { image: "chessbank-balance-service", local_image: "chessbank/balance-service:latest", dockerfile: "services/BalanceService/Dockerfile", context: "." }
+    - { image: "chessbank-chat-service", local_image: "chessbank/chat-service:latest", dockerfile: "services/ChatService/Dockerfile", context: "." }
+    - { image: "chessbank-chess-room-service", local_image: "chessbank/chess-room-service:latest", dockerfile: "services/ChessRoomService/Dockerfile", context: "." }
+    - { image: "chessbank-friendship-service", local_image: "chessbank/friendship-service:latest", dockerfile: "services/FriendshipService/Dockerfile", context: "." }
+    - { image: "chessbank-gateway", local_image: "chessbank/gateway:latest", dockerfile: "infra/nginx/Dockerfile", context: "infra/nginx" }
+    - { image: "chessbank-bank-app", local_image: "chessbank/bank-app:latest", dockerfile: "frontend/bank-app/Dockerfile", context: "frontend/bank-app" }
+    - { image: "chessbank-admin-app", local_image: "chessbank/admin-app:latest", dockerfile: "frontend/admin-app/Dockerfile", context: "frontend/admin-app" }
+  changed_when: true

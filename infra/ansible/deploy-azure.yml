@@ -1,0 +1,41 @@
+---
+- name: Provision and Deploy ChessBank to Azure (Terraform + ACR + Verification)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    target_env: "{{ env | default('dev') }}"
+    image_tag: "{{ tag | default('latest') }}"
+  tasks:
+    - name: Load environment variables
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/group_vars/{{ target_env }}.yml"
+
+    - name: Phase 1 - Bootstrap Azure Infrastructure with placeholder images
+      ansible.builtin.include_role:
+        name: azure_terraform
+      vars:
+        use_bootstrap_placeholder: "true"
+      when: (tf_action | default('apply')) != 'destroy'
+
+    - name: Phase 2 - Build and Push all 11 ChessBank containers to ACR
+      ansible.builtin.include_role:
+        name: azure_acr_build
+      when: (tf_action | default('apply')) != 'destroy'
+
+    - name: Phase 3 - Switch Container Apps & App Services to ACR images
+      ansible.builtin.include_role:
+        name: azure_terraform
+      vars:
+        use_bootstrap_placeholder: "false"
+      when: (tf_action | default('apply')) != 'destroy'
+
+    - name: Phase 4 - Verify live Azure endpoints
+      ansible.builtin.include_role:
+        name: azure_deploy_verify
+      when: (tf_action | default('apply')) != 'destroy'
+
+    - name: Destroy Azure Container Apps & App Services infrastructure
+      ansible.builtin.include_role:
+        name: azure_terraform
+      when: (tf_action | default('apply')) == 'destroy'

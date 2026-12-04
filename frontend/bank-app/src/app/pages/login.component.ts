@@ -48,10 +48,6 @@ import { ThemeService } from '../core/theme.service';
             </div>
           </div>
         </div>
-
-        <div class="muted" style="font-size:0.82rem">
-          Local Sandbox · PostgreSQL · Apache Kafka · SignalR · Azurite · Mailpit
-        </div>
       </aside>
 
       <!-- Right Auth Card -->
@@ -77,7 +73,7 @@ import { ThemeService } from '../core/theme.service';
               <label for="login-id">Username or Email</label>
               <input id="login-id" name="usernameOrEmail" [(ngModel)]="loginForm.usernameOrEmail"
                      autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false"
-                     placeholder="localuser1 or email@chessbank.local" required>
+                     [placeholder]="envPrefix === 'prod' ? 'Username or email' : demoUser1 + ' or email@chessbank.local'" required>
             </div>
             <div class="field">
               <label for="login-pw">Password</label>
@@ -94,22 +90,22 @@ import { ThemeService } from '../core/theme.service';
               {{ busy() ? 'Signing in...' : 'Sign In to ChessBank' }}
             </button>
 
-            <div class="demo-personas">
+            <div class="demo-personas" *ngIf="envPrefix !== 'prod'">
               <div class="muted" style="font-size:0.8rem;margin-bottom:0.55rem">
-                One-click local demo accounts (password: <code class="mono">password</code>):
+                One-click {{ envPrefix }} demo accounts (password: <code class="mono">password</code>):
               </div>
               <div class="grid-2" style="gap:0.6rem">
-                <button type="button" class="persona" (click)="fillDemo('localuser1')">
+                <button type="button" class="persona" (click)="fillDemo(demoUser1)">
                   <span class="avatar" style="width:32px;height:32px;font-size:0.75rem">AK</span>
                   <div style="text-align:left">
-                    <div style="font-weight:700;font-size:0.85rem">Alice (localuser1)</div>
+                    <div style="font-weight:700;font-size:0.85rem">Alice ({{ demoUser1 }})</div>
                     <div class="muted" style="font-size:0.74rem">$100k USD · €100k EUR</div>
                   </div>
                 </button>
-                <button type="button" class="persona" (click)="fillDemo('localuser2')">
+                <button type="button" class="persona" (click)="fillDemo(demoUser2)">
                   <span class="avatar" style="width:32px;height:32px;font-size:0.75rem;background:linear-gradient(135deg,#10b981,#047857);color:#fff">BC</span>
                   <div style="text-align:left">
-                    <div style="font-weight:700;font-size:0.85rem">Bob (localuser2)</div>
+                    <div style="font-weight:700;font-size:0.85rem">Bob ({{ demoUser2 }})</div>
                     <div class="muted" style="font-size:0.74rem">$100k USD · €100k EUR</div>
                   </div>
                 </button>
@@ -205,6 +201,10 @@ export class LoginComponent {
   private readonly router = inject(Router);
   readonly theme = inject(ThemeService);
 
+  readonly envPrefix = this.detectEnvPrefix();
+  readonly demoUser1 = `${this.envPrefix}user1`;
+  readonly demoUser2 = `${this.envPrefix}user2`;
+
   readonly mode = signal<'login' | 'register'>('login');
   readonly showPw = signal(false);
   readonly busy = signal(false);
@@ -219,6 +219,17 @@ export class LoginComponent {
 
   fillDemo(username: string) {
     this.loginForm = { usernameOrEmail: username, password: 'password' };
+  }
+
+  private detectEnvPrefix(): 'local' | 'dev' | 'prod' {
+    const host = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase();
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) {
+      return 'local';
+    }
+    if (host.startsWith('dev') || host.includes('-dev') || host.includes('.dev.')) {
+      return 'dev';
+    }
+    return 'prod';
   }
 
   submitLogin() {

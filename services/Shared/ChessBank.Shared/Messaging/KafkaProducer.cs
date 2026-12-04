@@ -12,6 +12,22 @@ public interface IKafkaProducer
     Task PublishRawAsync(string topic, string key, string jsonPayload, string? correlationId = null, CancellationToken ct = default);
 }
 
+public static class KafkaClientConfigHelper
+{
+    public static bool IsSaslSsl(IConfiguration configuration) =>
+        string.Equals(configuration["Kafka:SecurityProtocol"], "SaslSsl", StringComparison.OrdinalIgnoreCase);
+
+    public static void ApplySecurity(ClientConfig config, IConfiguration configuration)
+    {
+        if (!IsSaslSsl(configuration)) return;
+
+        config.SecurityProtocol = SecurityProtocol.SaslSsl;
+        config.SaslMechanism = SaslMechanism.Plain;
+        config.SaslUsername = configuration["Kafka:SaslUsername"] ?? "$ConnectionString";
+        config.SaslPassword = configuration["Kafka:SaslPassword"] ?? string.Empty;
+    }
+}
+
 public sealed class KafkaProducer : IKafkaProducer, IDisposable
 {
     private readonly IProducer<string, string> _producer;
@@ -30,6 +46,7 @@ public sealed class KafkaProducer : IKafkaProducer, IDisposable
             MessageSendMaxRetries = 5,
             RetryBackoffMs = 200
         };
+        KafkaClientConfigHelper.ApplySecurity(config, configuration);
         _producer = new ProducerBuilder<string, string>(config).Build();
     }
 

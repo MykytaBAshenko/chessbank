@@ -1,8 +1,10 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../core/auth.service';
+import { SignalrService } from '../core/signalr.service';
 
 @Component({
   selector: 'app-verification',
@@ -94,6 +96,8 @@ import { AuthService } from '../core/auth.service';
 export class VerificationComponent implements OnInit {
   private readonly http = inject(HttpClient);
   readonly auth = inject(AuthService);
+  private readonly signalr = inject(SignalrService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly requests = signal<any[]>([]);
   readonly msg = signal<string | null>(null);
@@ -105,7 +109,16 @@ export class VerificationComponent implements OnInit {
   docFile: File | null = null;
   selfieFile: File | null = null;
 
-  ngOnInit() { this.load(); }
+  ngOnInit() {
+    this.load();
+    this.signalr.notificationReceived$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(n => {
+        if (n.category === 'Verification') {
+          this.load();
+        }
+      });
+  }
 
   load() {
     this.http.get<any[]>('/api/verification/me').subscribe(r => this.requests.set(r));

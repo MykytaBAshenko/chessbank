@@ -1,0 +1,8 @@
+aws_region           = "eu-central-1"
+environment          = "shared"
+min_face_confidence  = 85.0
+require_face_match   = false
+face_match_threshold = 75.0
+s3_retention_days    = 1
+job_ttl_days         = 7
+log_retention_days   = 14

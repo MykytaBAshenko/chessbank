@@ -1,0 +1,25 @@
+---
+- name: Multi-Region DR Readiness & Failover Verification
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    primary_url: "https://chessbank.azurewebsites.net"
+    dr_url: "https://chessbank-dr.azurewebsites.net"
+  tasks:
+    - name: Check Primary Region Bank App
+      ansible.builtin.uri:
+        url: "{{ primary_url }}"
+        status_code: 200
+      ignore_errors: true
+      register: primary_res
+
+    - name: Check Secondary DR Region Bank App
+      ansible.builtin.uri:
+        url: "{{ dr_url }}"
+        status_code: 200
+      register: dr_res
+
+    - name: Report DR posture
+      ansible.builtin.debug:
+        msg: "Primary={{ primary_res.status | default('DOWN') }}, DR={{ dr_res.status }}"

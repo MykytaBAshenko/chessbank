@@ -1,0 +1,27 @@
+volumes:
+  sonarqube-data:
+  sonarqube-extensions:
+  sonarqube-logs:
+
+services:
+  sonarqube:
+    image: sonarqube:lts-community
+    container_name: chessbank-sonarqube
+    environment:
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+      SONAR_SEARCH_JAVAADDITIONALOPTS: "-Xms256m -Xmx512m"
+      SONAR_WEB_JAVAOPTS: "-Xms256m -Xmx512m"
+    ports:
+      - "9000:9000"
+    volumes:
+      - sonarqube-data:/opt/sonarqube/data
+      - sonarqube-extensions:/opt/sonarqube/extensions
+      - sonarqube-logs:/opt/sonarqube/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/api/system/status | grep -q UP || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
+    networks:
+      - chessbank-net

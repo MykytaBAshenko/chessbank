@@ -39,7 +39,12 @@ import { AdminThemeService } from './core/theme.service';
         </nav>
 
         <div class="ext-links">
-          <div class="muted" style="font-size:0.7rem;font-weight:700;text-transform:uppercase;margin-bottom:0.4rem">Local Tools</div>
+          <div class="between" style="margin-bottom:0.4rem">
+            <span class="muted" style="font-size:0.7rem;font-weight:700;text-transform:uppercase">Local Tools</span>
+            <span class="badge" [class.ok]="auth.balanceHubConnected()" [class.warn]="!auth.balanceHubConnected()" style="font-size:0.65rem">
+              {{ auth.balanceHubConnected() ? '● Live Sockets' : '○ Connecting...' }}
+            </span>
+          </div>
           <a href="http://localhost:4200" target="_blank" rel="noopener">↗ Bank App (:4200)</a>
           <a href="http://localhost:8025" target="_blank" rel="noopener">↗ Mailpit Inbox (:8025)</a>
           <a href="http://localhost:8085" target="_blank" rel="noopener">↗ Kafka UI (:8085)</a>

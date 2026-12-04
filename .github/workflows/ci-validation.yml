@@ -1,0 +1,67 @@
+name: ChessBank CI Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  dotnet-build-test:
+    name: .NET 8 Build & xUnit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet restore services/ChessBank.sln
+      - run: dotnet build services/ChessBank.sln --configuration Release --no-restore
+      - run: dotnet test tests/ChessBank.Tests/ChessBank.Tests.csproj --configuration Release --no-build --verbosity normal
+
+  angular-build:
+    name: Angular 19 Frontends Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build bank-app
+        run: |
+          cd frontend/bank-app
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build admin-app
+        run: |
+          cd frontend/admin-app
+          npm ci --no-audit --no-fund
+          npm run build
+
+  terraform-validate:
+    name: Terraform Fmt & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.5'
+      - run: terraform fmt -check -recursive infra/terraform
+      - run: |
+          for env in bootstrap dev prod; do
+            echo "Validating $env..."
+            terraform -chdir="infra/terraform/environments/$env" init -backend=false -input=false
+            terraform -chdir="infra/terraform/environments/$env" validate
+          done
+
+  security-iac-scan:
+    name: Trivy IaC & Config Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'config'
+          scan-ref: 'infra/terraform'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '0'

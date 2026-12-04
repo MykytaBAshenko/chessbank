@@ -40,7 +40,10 @@ public abstract class KafkaConsumerBase<TPayload> : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var bootstrap = _configuration["Kafka:BootstrapServers"] ?? "kafka:9092";
-        await EnsureTopicsExistAsync(bootstrap, new[] { Topic, KafkaTopics.Dlq(Topic) }, stoppingToken);
+        if (!KafkaClientConfigHelper.IsSaslSsl(_configuration))
+        {
+            await EnsureTopicsExistAsync(bootstrap, new[] { Topic, KafkaTopics.Dlq(Topic) }, stoppingToken);
+        }
 
         var config = new ConsumerConfig
         {
@@ -48,8 +51,9 @@ public abstract class KafkaConsumerBase<TPayload> : BackgroundService
             GroupId = ConsumerGroup,
             AutoOffsetReset = AutoOffsetReset.Earliest,
             EnableAutoCommit = false,
-            AllowAutoCreateTopics = true
+            AllowAutoCreateTopics = !KafkaClientConfigHelper.IsSaslSsl(_configuration)
         };
+        KafkaClientConfigHelper.ApplySecurity(config, _configuration);
 
         using var consumer = new ConsumerBuilder<string, string>(config).Build();
         consumer.Subscribe(Topic);

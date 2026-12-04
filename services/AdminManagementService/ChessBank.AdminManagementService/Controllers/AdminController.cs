@@ -192,6 +192,30 @@ public sealed class AdminController : ControllerBase
     public Task<IActionResult> GetTransactions(CancellationToken ct)
         => ProxyJsonAsync("BalanceService", HttpMethod.Get, "/api/balance/admin/transactions", null, ct);
 
+    [HttpGet("treasury")]
+    public Task<IActionResult> GetTreasury(CancellationToken ct)
+        => ProxyJsonAsync("BalanceService", HttpMethod.Get, "/api/balance/admin/treasury", null, ct);
+
+    [HttpGet("fx-rate")]
+    public Task<IActionResult> GetFxRate(CancellationToken ct)
+        => ProxyJsonAsync("BalanceService", HttpMethod.Get, "/api/balance/fx-rate", null, ct);
+
+    [HttpPost("fx-rate/refresh")]
+    public async Task<IActionResult> RefreshFxRate(CancellationToken ct)
+    {
+        var res = await ProxyJsonAsync("BalanceService", HttpMethod.Post, "/api/balance/admin/fx-rate/refresh", new { }, ct);
+        await RecordAuditAsync("FxRateRefreshed", "FxRate", "EUR/USD", "Refreshed live market FX rate", ct);
+        return res;
+    }
+
+    [HttpPut("fx-rate")]
+    public async Task<IActionResult> UpdateFxRate([FromBody] JsonElement body, CancellationToken ct)
+    {
+        var res = await ProxyJsonAsync("BalanceService", HttpMethod.Put, "/api/balance/admin/fx-rate", body, ct);
+        await RecordAuditAsync("FxRateUpdated", "FxRate", "EUR/USD", body.GetRawText(), ct);
+        return res;
+    }
+
     [HttpPost("balances/adjust")]
     public async Task<IActionResult> AdjustBalance([FromBody] JsonElement body, CancellationToken ct)
     {

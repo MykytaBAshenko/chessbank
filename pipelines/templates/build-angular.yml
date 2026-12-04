@@ -1,0 +1,17 @@
+steps:
+  - task: NodeTool@0
+    displayName: 'Install Node.js 22'
+    inputs:
+      versionSpec: '22.x'
+
+  - script: |
+      cd frontend/bank-app
+      npm ci --no-audit --no-fund
+      npm run build
+    displayName: 'Build Bank App (Angular 19)'
+
+  - script: |
+      cd frontend/admin-app
+      npm ci --no-audit --no-fund
+      npm run build
+    displayName: 'Build Admin App (Angular 19)'

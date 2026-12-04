@@ -32,6 +32,10 @@ public sealed class UserRegisteredBalanceConsumer : KafkaConsumerBase<UserRegist
 
         var processor = services.GetRequiredService<BalanceProcessor>();
         await processor.EnsureWalletsExistAsync(envelope.Payload.UserId, envelope.Payload.Email, ct);
+        await processor.EnsureStarterCardsIfNoneAsync(
+            envelope.Payload.UserId,
+            $"{envelope.Payload.FirstName} {envelope.Payload.LastName}".Trim(),
+            ct);
 
         db.ProcessedEvents.Add(new ProcessedEvent { EventId = envelope.EventId, ConsumerGroup = GroupName });
         await db.SaveChangesAsync(ct);
@@ -182,6 +186,23 @@ public static class BalanceDataSeeder
                     Amount = amount,
                     IsActive = true
                 });
+            }
+        }
+
+        foreach (var u in new[]
+        {
+            (Id: user1Id, Name: $"{prefix}user1"),
+            (Id: user2Id, Name: $"{prefix}user2")
+        })
+        {
+            if (!await balancesDb.Cards.AnyAsync(c => c.UserId == u.Id))
+            {
+                balancesDb.Cards.Add(BalanceProcessor.BuildCardEntity(
+                    u.Id, "Visa", "USD", "USD Virtual Card", u.Name, "emerald",
+                    BalanceProcessor.GenerateCardNumber("Visa")));
+                balancesDb.Cards.Add(BalanceProcessor.BuildCardEntity(
+                    u.Id, "Mastercard", "EUR", "EUR Virtual Card", u.Name, "sapphire",
+                    BalanceProcessor.GenerateCardNumber("Mastercard")));
             }
         }
 

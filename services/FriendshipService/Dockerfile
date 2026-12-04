@@ -17,4 +17,5 @@ COPY --from=build /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --retries=10 CMD curl -fsS http://localhost:8080/health/live || exit 1
+USER app
 ENTRYPOINT ["dotnet", "ChessBank.FriendshipService.dll"]

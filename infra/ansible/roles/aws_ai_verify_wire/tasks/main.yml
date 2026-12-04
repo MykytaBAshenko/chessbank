@@ -1,0 +1,49 @@
+---
+- name: Ensure AWS_AI_VERIFY_ENDPOINT is set in local .env
+  ansible.builtin.lineinfile:
+    path: "{{ project_root }}/.env"
+    create: true
+    mode: "0600"
+    regexp: "^AWS_AI_VERIFY_ENDPOINT="
+    line: "AWS_AI_VERIFY_ENDPOINT={{ aws_ai_outputs.api_endpoint.value }}"
+  when: wire_local | bool
+
+- name: Ensure AWS_AI_VERIFY_API_KEY is set in local .env
+  ansible.builtin.lineinfile:
+    path: "{{ project_root }}/.env"
+    create: true
+    mode: "0600"
+    regexp: "^AWS_AI_VERIFY_API_KEY="
+    line: "AWS_AI_VERIFY_API_KEY={{ aws_ai_outputs.api_key.value }}"
+  when: wire_local | bool
+  no_log: true
+
+- name: Recreate local verification-service so it picks up AWS AI Verify config
+  ansible.builtin.command: docker compose up -d --no-deps verification-service
+  args:
+    chdir: "{{ project_root }}"
+  when: (wire_local | bool) and (restart_local | bool)
+  changed_when: true
+
+- name: Build list of Azure Terraform environments to wire
+  ansible.builtin.set_fact:
+    _azure_envs_to_wire: >-
+      {{ ['dev', 'prod'] if wire_azure_env == 'all'
+         else ([wire_azure_env] if wire_azure_env in ['dev', 'prod'] else []) }}
+
+- name: Write aws_ai_verify_endpoint into Azure terraform.tfvars
+  ansible.builtin.lineinfile:
+    path: "{{ project_root }}/infra/terraform/environments/{{ item }}/terraform.tfvars"
+    create: true
+    regexp: "^aws_ai_verify_endpoint\\s*="
+    line: 'aws_ai_verify_endpoint = "{{ aws_ai_outputs.api_endpoint.value }}"'
+  loop: "{{ _azure_envs_to_wire }}"
+
+- name: Write aws_ai_verify_api_key into Azure terraform.tfvars
+  ansible.builtin.lineinfile:
+    path: "{{ project_root }}/infra/terraform/environments/{{ item }}/terraform.tfvars"
+    create: true
+    regexp: "^aws_ai_verify_api_key\\s*="
+    line: 'aws_ai_verify_api_key  = "{{ aws_ai_outputs.api_key.value }}"'
+  loop: "{{ _azure_envs_to_wire }}"
+  no_log: true

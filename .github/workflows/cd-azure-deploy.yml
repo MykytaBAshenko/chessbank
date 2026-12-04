@@ -1,0 +1,88 @@
+name: ChessBank CD Azure Deployment
+
+on:
+  workflow_run:
+    workflows: ["ChessBank CI Validation"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Azure environment"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - prod
+
+jobs:
+  deploy:
+    name: Deploy to Azure (${{ github.event.inputs.environment || 'dev' }})
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+    env:
+      TARGET_ENV: ${{ github.event.inputs.environment || 'dev' }}
+      IMAGE_TAG: ${{ github.sha }}
+      ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+      ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+      ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.5'
+
+      - name: Azure CLI Service Principal Login
+        run: |
+          az login --service-principal -u "$ARM_CLIENT_ID" -p "$ARM_CLIENT_SECRET" --tenant "$ARM_TENANT_ID" --output none
+          az account set --subscription "$ARM_SUBSCRIPTION_ID"
+
+      - name: Phase 1 - Terraform Bootstrap Apply (Provision Infra + ACR)
+        run: |
+          cd "infra/terraform/environments/$TARGET_ENV"
+          terraform init -input=false
+          terraform apply -input=false -auto-approve \
+            -var="image_tag=$IMAGE_TAG" \
+            -var="use_bootstrap_placeholder=true"
+          echo "ACR_NAME=$(terraform output -raw acr_name)" >> "$GITHUB_ENV"
+          echo "ACR_LOGIN_SERVER=$(terraform output -raw acr_login_server)" >> "$GITHUB_ENV"
+          echo "GATEWAY_FQDN=$(terraform output -raw gateway_fqdn)" >> "$GITHUB_ENV"
+          echo "BANK_URL=$(terraform output -raw bank_app_url)" >> "$GITHUB_ENV"
+          echo "ADMIN_URL=$(terraform output -raw admin_app_url)" >> "$GITHUB_ENV"
+
+      - name: Phase 2 - Build & Push 11 Docker Images to ACR
+        run: |
+          az acr login --name "$ACR_NAME"
+          build_push() {
+            local img="$1" df="$2" ctx="$3"
+            docker build -f "$df" -t "$ACR_LOGIN_SERVER/$img:$IMAGE_TAG" -t "$ACR_LOGIN_SERVER/$img:latest" "$ctx"
+            docker push "$ACR_LOGIN_SERVER/$img:$IMAGE_TAG"
+            docker push "$ACR_LOGIN_SERVER/$img:latest"
+          }
+          build_push chessbank-user-management-service services/UserManagementService/Dockerfile .
+          build_push chessbank-admin-management-service services/AdminManagementService/Dockerfile .
+          build_push chessbank-notification-service services/NotificationService/Dockerfile .
+          build_push chessbank-verification-service services/VerificationService/Dockerfile .
+          build_push chessbank-balance-service services/BalanceService/Dockerfile .
+          build_push chessbank-chat-service services/ChatService/Dockerfile .
+          build_push chessbank-chess-room-service services/ChessRoomService/Dockerfile .
+          build_push chessbank-friendship-service services/FriendshipService/Dockerfile .
+          build_push chessbank-gateway infra/nginx/Dockerfile infra/nginx
+          build_push chessbank-bank-app frontend/bank-app/Dockerfile frontend/bank-app
+          build_push chessbank-admin-app frontend/admin-app/Dockerfile frontend/admin-app
+
+      - name: Phase 3 - Terraform Rollout Real ACR Images
+        run: |
+          cd "infra/terraform/environments/$TARGET_ENV"
+          terraform apply -input=false -auto-approve \
+            -var="image_tag=$IMAGE_TAG" \
+            -var="use_bootstrap_placeholder=false"
+
+      - name: Phase 4 - PowerShell Live Smoke Test
+        shell: pwsh
+        run: |
+          ./scripts/azure/smoke-test-azure.ps1 -BankUrl "$env:BANK_URL" -AdminUrl "$env:ADMIN_URL" -GatewayUrl "https://$env:GATEWAY_FQDN"
